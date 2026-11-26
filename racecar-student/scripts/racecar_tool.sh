@@ -70,8 +70,7 @@ _racecar_relay_wanted() {
 # ports 5064/5065 and would block the new relay.
 _racecar_relay_clear_stale() {
   pkill -u "$(id -u)" -f "[s]im_relay/relay_wsl.py" 2>/dev/null || return 0
-  local i
-  for i in $(seq 1 30); do
+  for _ in $(seq 1 30); do
     pgrep -u "$(id -u)" -f "[s]im_relay/relay_wsl.py" >/dev/null 2>&1 || return 0
     sleep 0.1
   done
@@ -91,8 +90,7 @@ _racecar_relay_start() {
   python3 "$dir/relay_wsl.py" "$(wslpath -w "$dir/relay_win.ps1")" >"$log" 2>&1 &
   RACECAR_RELAY_PID=$!
   disown "$RACECAR_RELAY_PID" 2>/dev/null
-  local i
-  for i in $(seq 1 40); do
+  for _ in $(seq 1 40); do
     if grep -q "relay ready" "$log"; then
       rm -f "$log"
       return 0
@@ -110,8 +108,7 @@ _racecar_relay_start() {
 _racecar_relay_stop() {
   if [ -n "$RACECAR_RELAY_PID" ]; then
     kill "$RACECAR_RELAY_PID" 2>/dev/null
-    local i
-    for i in $(seq 1 20); do
+    for _ in $(seq 1 20); do
       kill -0 "$RACECAR_RELAY_PID" 2>/dev/null || break
       sleep 0.1
     done
@@ -188,7 +185,8 @@ racecar() {
       # Locate the simulator folder. RACECAR_ABSOLUTE_PATH is the racecar-student
       # dir; the simulator lives one level up alongside it (and on Windows, that
       # path is a symlink into /mnt/c/Users/<user>/RacecarNeo-Simulator).
-      local sim_root="$(dirname "$RACECAR_ABSOLUTE_PATH")/RacecarNeo-Simulator"
+      local sim_root
+      sim_root="$(dirname "$RACECAR_ABSOLUTE_PATH")/RacecarNeo-Simulator"
       if [ ! -d "$sim_root" ]; then
         echo "Error: simulator folder not found at ${sim_root}."
         echo "Run setup.sh or 'bash \$(dirname \"\$RACECAR_ABSOLUTE_PATH\")/racecar-student/scripts/update.sh' to install it."
@@ -249,7 +247,8 @@ racecar() {
       ;;
 
     open_sim_folder)
-      local sim_root="$(dirname "$RACECAR_ABSOLUTE_PATH")/RacecarNeo-Simulator"
+      local sim_root
+      sim_root="$(dirname "$RACECAR_ABSOLUTE_PATH")/RacecarNeo-Simulator"
       if [ ! -d "$sim_root" ]; then
         echo "Error: simulator folder not found at ${sim_root}."
         return 1

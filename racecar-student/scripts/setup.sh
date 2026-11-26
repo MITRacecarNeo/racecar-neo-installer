@@ -6,7 +6,7 @@ LIB_URL="https://github.com/MITRacecarNeo/racecar-neo-library.git"
 CURR_URL="https://github.com/MITRacecarNeo/racecar-neo-"
 
 # Get the full path of the current script
-SCRIPT_PATH=$(readlink -f "$0" 2>/dev/null || echo "$(cd "$(dirname "$0")"; pwd)/$(basename "$0")")
+SCRIPT_PATH=$(readlink -f "$0" 2>/dev/null || echo "$(cd "$(dirname "$0")" || exit; pwd)/$(basename "$0")")
 
 # Extract the directory from the full path
 SCRIPT_DIR=$(dirname "$SCRIPT_PATH")
@@ -26,7 +26,8 @@ LOG_FILE="${LOG_DIR}/setup_$(date '+%Y-%m-%d_%H-%M-%S').log"
 
 # Log a message to both the console and the log file
 log() {
-    local msg="[$(date '+%Y-%m-%d %H:%M:%S')] $1"
+    local msg
+    msg="[$(date '+%Y-%m-%d %H:%M:%S')] $1"
     echo "$msg" >> "$LOG_FILE"
     echo "$1"
 }
@@ -339,7 +340,7 @@ if [ "$PLATFORM" == 'windows' ]; then
         exit 1
     fi
 
-    cd "$SCRIPT_DIR"/../..
+    cd "$SCRIPT_DIR"/../.. || exit 1
     log "Creating Python 3.9 virtual environment..."
     run_cmd python3.9 -m venv racecar-venv
 
@@ -430,7 +431,7 @@ elif [ "$PLATFORM" == 'linux' ]; then
         exit 1
     fi
 
-    cd "$SCRIPT_DIR"/../..
+    cd "$SCRIPT_DIR"/../.. || exit 1
     log "Creating Python 3.9 virtual environment..."
     run_cmd python3.9 -m venv racecar-venv
 
