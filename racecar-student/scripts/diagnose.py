@@ -129,42 +129,43 @@ def relay_applies():
     return True, "WSL2 NAT networking"
 
 
+INTEROP_HINT = (
+    "Windows programs cannot be started from this Ubuntu (WSL interop is off). In PowerShell"
+    " run 'wsl --shutdown', reopen Ubuntu and try again; if it persists, run in Ubuntu:"
+    " echo ':WSLInterop:M::MZ::/init:PF' | sudo tee /proc/sys/fs/binfmt_misc/register"
+)
+
+
 def check_relay():
     """Check that the relay's Windows half starts and compiles.
 
-    With stdin closed at once, a healthy relay exits 0 straight away.
+    Runs relay_wsl.py --check, which starts the Windows half exactly as 'racecar sim' does
+    (as -EncodedCommand: PowerShell started through WSL interop hangs running a script file
+    from the \\\\wsl.localhost share). With stdin closed, a healthy relay exits 0 at once.
     """
-    ps1 = os.path.join(
-        os.path.dirname(os.path.abspath(__file__)), "sim_relay", "relay_win.ps1"
-    )
-    if not os.path.isfile(ps1):
-        return False, f"relay files missing ({ps1}); re-pull the scripts folder"
+    scripts = os.path.dirname(os.path.abspath(__file__))
+    relay = os.path.join(scripts, "sim_relay", "relay_wsl.py")
+    if not os.path.isfile(relay) or not os.path.isfile(
+        os.path.join(scripts, "sim_relay", "relay_win.ps1")
+    ):
+        return False, f"relay files missing ({os.path.dirname(relay)}); run update.sh scripts"
     try:
-        win_path = subprocess.run(
-            ["wslpath", "-w", ps1], capture_output=True, text=True, timeout=5
-        ).stdout.strip()
         result = subprocess.run(
-            [
-                "powershell.exe",
-                "-NoLogo",
-                "-NoProfile",
-                "-NonInteractive",
-                "-ExecutionPolicy",
-                "Bypass",
-                "-File",
-                win_path,
-            ],
+            [sys.executable, relay, "--check"],
             stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
-            timeout=30,
+            timeout=45,
         )
-        if result.returncode == 0:
-            return True, None
-        detail = (result.stderr or result.stdout).strip().splitlines()
-        return False, detail[0] if detail else f"exit code {result.returncode}"
     except Exception as e:
         return False, str(e)
+    if result.returncode == 0:
+        return True, None
+    detail = (result.stderr or result.stdout).strip().splitlines()
+    detail = detail[-1] if detail else f"exit code {result.returncode}"
+    if "Exec format error" in detail:
+        detail += ". " + INTEROP_HINT
+    return False, detail
 
 
 def check_wsl_adapter():

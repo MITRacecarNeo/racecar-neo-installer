@@ -110,7 +110,7 @@ run_cmd() {
 # Print an error in red, log it, and stop.
 abort() {
     log ""
-    echo -e "\e[1;31m[ERROR] $1\e[0m"
+    printf '\033[1;31m[ERROR] %s\033[0m\n' "$1"
     log_silent "[ERROR] $1"
     log_silent "========== UPDATE LOG END (ABORTED) =========="
     exit 1
@@ -449,13 +449,13 @@ PASS=0
 FAIL=0
 
 check_pass() {
-    echo -e "  \e[32m[PASS]\e[0m $1"
+    printf '  \033[32m[PASS]\033[0m %s\n' "$1"
     log_silent "[PASS] $1"
     PASS=$((PASS + 1))
 }
 
 check_fail() {
-    echo -e "  \e[31m[FAIL]\e[0m $1"
+    printf '  \033[31m[FAIL]\033[0m %s\n' "$1"
     log_silent "[FAIL] $1"
     FAIL=$((FAIL + 1))
 }

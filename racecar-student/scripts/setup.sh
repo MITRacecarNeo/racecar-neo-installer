@@ -148,7 +148,7 @@ if [ "$PLATFORM" == 'windows' ]; then
     WIN_PROFILE_WSL=$(wslpath -u "$WIN_PROFILE" 2>/dev/null)
     if [ -z "$WIN_PROFILE_WSL" ] || [ ! -d "$WIN_PROFILE_WSL" ]; then
         log ""
-        echo -e "\e[1;31m[ERROR] Windows profile path not accessible from WSL: ${WIN_PROFILE}\e[0m"
+        printf '\033[1;31m[ERROR] Windows profile path not accessible from WSL: %s\033[0m\n' "${WIN_PROFILE}"
         log_silent "========== SETUP LOG END (ABORTED) =========="
         exit 1
     fi
@@ -552,21 +552,23 @@ log "=========================================================================="
 PASS=0
 FAIL=0
 
+# printf '%s' (not echo -e): messages can hold Windows paths such as \\wsl.localhost\...\relay_win.ps1,
+# whose backslash sequences (\r, \n, ...) echo -e would turn into control characters.
 check_pass() {
-    echo -e "  \e[32m[PASS]\e[0m $1"
+    printf '  \033[32m[PASS]\033[0m %s\n' "$1"
     log_silent "[PASS] $1"
     PASS=$((PASS + 1))
 }
 
 check_fail() {
-    echo -e "  \e[31m[FAIL]\e[0m $1"
+    printf '  \033[31m[FAIL]\033[0m %s\n' "$1"
     log_silent "[FAIL] $1"
     FAIL=$((FAIL + 1))
 }
 
 # Non-fatal: reported, but not counted as a failed check.
 check_warn() {
-    echo -e "  \e[33m[WARN]\e[0m $1"
+    printf '  \033[33m[WARN]\033[0m %s\n' "$1"
     log_silent "[WARN] $1"
 }
 
@@ -738,11 +740,12 @@ if [ "$PLATFORM" == 'windows' ]; then
         # The relay's Windows half must start and compile. With stdin closed at once, a
         # healthy relay exits 0 straight away. A failure is a warning, not a failed check:
         # 'racecar sim' falls back to the direct connection if the relay cannot start.
-        RELAY_PS1=$(wslpath -w "${SCRIPT_DIR}/sim_relay/relay_win.ps1" 2>/dev/null)
-        if [ -n "$RELAY_PS1" ] && powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$RELAY_PS1" </dev/null >/dev/null 2>&1; then
+        # relay_wsl.py --check starts it exactly as 'racecar sim' does (no script file on the
+        # \\wsl.localhost share, where PowerShell started through interop hangs).
+        if RELAY_ERR=$(python3 "${SCRIPT_DIR}/sim_relay/relay_wsl.py" --check 2>&1 >/dev/null); then
             check_pass "Simulator relay starts on Windows"
         else
-            check_warn "Simulator relay could not start (powershell.exe ${RELAY_PS1}); 'racecar sim' will connect directly, and camera labs may freeze"
+            check_warn "Simulator relay could not start (${RELAY_ERR:-unknown error}); 'racecar sim' will connect directly, and camera labs may freeze"
         fi
     else
         log_silent "  Simulator relay not used (${WSL_VERSION}, ${WSL_NET_MODE})"

@@ -208,3 +208,18 @@ run_setup() {
     echo $? > "$SB/rc"
     cat "$SB/out"
 }
+
+# fake_windows_profile <C:\path>: cmd.exe reports this %USERPROFILE%, and wslpath cannot map it,
+# so setup.sh/update.sh stop before writing anything for Windows.
+fake_windows_profile() {
+    printf '#!/bin/sh\necho "cmd.exe $*" >> "$SB/state/cmd_calls"\nprintf '"'"'%%s\r\n'"'"' '"'"'%s'"'"'\n' "$1" > "$SB/bin/cmd.exe"
+    printf '#!/bin/sh\nexit 1\n' > "$SB/bin/wslpath"
+    chmod +x "$SB/bin/cmd.exe" "$SB/bin/wslpath"
+}
+
+# stub_powershell: powershell.exe records its arguments (one per line) and stdin, then exits 0.
+stub_powershell() {
+    printf '%s\n' '#!/bin/sh' 'for a in "$@"; do printf "%s\n" "$a"; done > "$SB/state/powershell_args"' \
+        'cat > "$SB/state/powershell_stdin"' 'exit 0' > "$SB/bin/powershell.exe"
+    chmod +x "$SB/bin/powershell.exe"
+}
