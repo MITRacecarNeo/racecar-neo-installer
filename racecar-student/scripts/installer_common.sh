@@ -220,3 +220,160 @@ rc_migrate_legacy_install() {
     fi
     return 0
 }
+
+# ----------------------------------------------------------------------------
+# Preflight checks (RC27-17): stop early, with alternatives, on systems the current
+# toolchain cannot support, instead of failing half-way through the install.
+# RACECAR_IGNORE_PREFLIGHT=1 turns the stops into warnings (staff / advanced users).
+# Test hook: RACECAR_OS_RELEASE_FILE replaces /etc/os-release.
+# ----------------------------------------------------------------------------
+
+_RC_OS_RELEASE="${RACECAR_OS_RELEASE_FILE:-/etc/os-release}"
+
+# rc_wsl_version: prints 0 (not WSL), 1 or 2.
+#   WSL1 kernels are named like 4.4.0-19041-Microsoft; WSL2 kernels like
+#   5.15.153.1-microsoft-standard-WSL2 (older WSL2 kernels: 4.19.x-microsoft-standard).
+rc_wsl_version() {
+    grep -qi microsoft "$_RC_PROC/version" 2>/dev/null || { echo 0; return; }
+    if grep -qiE 'wsl2|microsoft-standard' "$_RC_PROC/sys/kernel/osrelease" 2>/dev/null; then
+        echo 2
+    elif grep -q 'Microsoft' "$_RC_PROC/sys/kernel/osrelease" 2>/dev/null; then
+        echo 1
+    else
+        echo 2
+    fi
+}
+
+# rc_wsl1_message: why WSL1 is a problem and how to convert.
+rc_wsl1_message() {
+    local distro="${WSL_DISTRO_NAME:-<distro name from wsl -l -v>}"
+    _rc_yellow "[WARN] This Ubuntu runs on WSL 1. RACECAR Neo needs WSL 2:"
+    echo "       the simulator (v2.9.1+) only talks to programs on the same computer or in WSL 2,"
+    echo "       WSL 1 has no WSLg, so camera windows (cv2.imshow) cannot open without an X server,"
+    echo "       and the 'racecar sim' relay that keeps camera labs from freezing needs WSL 2."
+    echo "       Convert this distro (your files are kept): close Ubuntu, open PowerShell and run"
+    echo ""
+    echo "           wsl --set-version ${distro} 2"
+    echo ""
+    echo "       then reopen Ubuntu. (If that fails, enable 'Virtual Machine Platform' first:"
+    echo "       wsl --install --no-distribution, and restart Windows.)"
+}
+
+# rc_os_release_field <FIELD>: value of a field in /etc/os-release (empty if missing).
+rc_os_release_field() {
+    [ -r "$_RC_OS_RELEASE" ] || return 0
+    (
+        # shellcheck disable=SC1090
+        . "$_RC_OS_RELEASE" 2>/dev/null
+        eval "printf '%s' \"\${$1:-}\""
+    )
+}
+
+# rc_preflight_linux: Ubuntu 22.04+ (Python 3.9 comes from the deadsnakes PPA, which no longer
+# builds for 20.04). WSL1 is reported (not a stop: see rc_wsl1_message).
+rc_preflight_linux() {
+    local id ver like codename pretty old=""
+    case "$(rc_wsl_version)" in
+        1) rc_wsl1_message ;;
+        2) echo "[OK] Windows Subsystem for Linux: WSL 2 (required for Windows)" ;;
+    esac
+    id=$(rc_os_release_field ID)
+    ver=$(rc_os_release_field VERSION_ID)
+    like=$(rc_os_release_field ID_LIKE)
+    codename=$(rc_os_release_field UBUNTU_CODENAME)
+    pretty=$(rc_os_release_field PRETTY_NAME)
+    if [ "$id" = ubuntu ]; then
+        rc_version_ge "${ver:-0}" 22.04 || old="Ubuntu ${ver}"
+    else
+        case " $like " in
+            *" ubuntu "*)
+                case "$codename" in
+                    trusty|xenial|bionic|focal) old="${pretty:-$id} (based on Ubuntu ${codename})" ;;
+                esac
+                ;;
+            *)
+                _rc_yellow "[WARN] ${pretty:-This Linux} is not Ubuntu. setup.sh uses apt and the deadsnakes PPA (Ubuntu only) and may fail; Ubuntu 22.04 or 24.04 is supported."
+                return 0
+                ;;
+        esac
+    fi
+    if [ -z "$old" ]; then
+        echo "[OK] ${pretty:-Ubuntu ${ver}}"
+        return 0
+    fi
+    if command -v python3.9 >/dev/null 2>&1; then
+        _rc_yellow "[WARN] ${old} is older than Ubuntu 22.04, which RACECAR Neo supports. python3.9 is already installed, so setup will try to continue."
+        return 0
+    fi
+    _rc_red "[STOP] ${old} is too old for RACECAR Neo."
+    echo "       setup.sh installs Python 3.9 from the deadsnakes PPA, which only builds for"
+    echo "       Ubuntu 22.04 and newer, so the install would fail half-way."
+    echo "       Alternatives:"
+    echo "         - Windows: install Ubuntu 22.04 for WSL (PowerShell: wsl --install -d Ubuntu-22.04)"
+    echo "           and run setup.sh there."
+    echo "         - Ubuntu: upgrade to 22.04 or 24.04 (sudo do-release-upgrade), or use a computer"
+    echo "           that has it."
+    echo "         - Ask course staff if neither is possible."
+    return 1
+}
+
+# rc_preflight_macos: macOS 12+ (RacecarSim v2.9.1+ needs it; the autograders need v2.9.4+).
+rc_preflight_macos() {
+    local v major
+    v=$(sw_vers -productVersion 2>/dev/null)
+    major=${v%%.*}
+    case "$major" in
+        ''|*[!0-9]*) _rc_yellow "[WARN] Could not read the macOS version (sw_vers)."; return 0 ;;
+    esac
+    if [ "$major" -ge 12 ]; then
+        echo "[OK] macOS ${v}"
+        return 0
+    fi
+    _rc_red "[STOP] macOS ${v} is too old for the current RACECAR simulator."
+    echo "       RacecarSim v2.9.1 and later need macOS 12 (Monterey) or newer, and the 2026-27"
+    echo "       autograders only accept RacecarSim v2.9.4 or later."
+    echo "       Alternatives: update macOS (Apple menu > System Settings > Software Update) if your"
+    echo "       Mac supports macOS 12+, or use a Windows 10/11 (WSL 2) or Ubuntu 22.04/24.04"
+    echo "       computer (a school or library computer works), and contact course staff now,"
+    echo "       before the lab deadlines."
+    return 1
+}
+
+# rc_preflight_os: run the checks for the computer setup.sh is running on.
+rc_preflight_os() {
+    local rc=0
+    case "$(uname -s 2>/dev/null)" in
+        Darwin) rc_preflight_macos || rc=1 ;;
+        Linux)  rc_preflight_linux || rc=1 ;;
+        *)      _rc_yellow "[WARN] Unrecognised operating system '$(uname -s 2>/dev/null)'." ;;
+    esac
+    if [ "$rc" -ne 0 ] && [ "${RACECAR_IGNORE_PREFLIGHT:-0}" = 1 ]; then
+        _rc_yellow "[WARN] RACECAR_IGNORE_PREFLIGHT=1: continuing anyway."
+        rc=0
+    fi
+    return $rc
+}
+
+# rc_free_mb <path>: free space (MB) on the filesystem holding <path> (or its nearest parent).
+rc_free_mb() {
+    local p="$1"
+    while [ -n "$p" ] && [ ! -e "$p" ]; do p=$(dirname "$p"); done
+    df -Pk "${p:-/}" 2>/dev/null | awk 'NR==2 { printf "%d\n", $4 / 1024 }'
+}
+
+# rc_preflight_disk <path> <needed MB> <what>: stop when the disk is too full.
+rc_preflight_disk() {
+    local free
+    free=$(rc_free_mb "$1")
+    case "$free" in
+        ''|*[!0-9]*) _rc_yellow "[WARN] Could not check free disk space for $1."; return 0 ;;
+    esac
+    if [ "$free" -ge "$2" ]; then
+        echo "[OK] Free disk space for $3: ${free} MB"
+        return 0
+    fi
+    _rc_red "[STOP] Not enough free disk space for $3: ${free} MB free, about $2 MB needed."
+    echo "       Free some space on the drive that holds $1, then run setup.sh again."
+    [ "${RACECAR_IGNORE_PREFLIGHT:-0}" = 1 ] && { _rc_yellow "[WARN] RACECAR_IGNORE_PREFLIGHT=1: continuing anyway."; return 0; }
+    return 1
+}

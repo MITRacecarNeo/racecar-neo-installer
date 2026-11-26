@@ -76,6 +76,34 @@ log_silent "======================================"
 log 'Welcome to the RACECAR Neo command-line installer for Windows, Mac, and Linux.'
 log "Setup log: $LOG_FILE"
 
+# ============================================================================
+# Preflight: stop early on systems the toolchain cannot support (RC27-17).
+# 'setup.sh --check' runs only these checks.
+# ============================================================================
+if [ ! -f "${SCRIPT_DIR}/installer_common.sh" ]; then
+    echo "[ERROR] installer_common.sh is missing from ${SCRIPT_DIR}. Download the installer again."
+    exit 1
+fi
+# shellcheck source=installer_common.sh
+. "${SCRIPT_DIR}/installer_common.sh"
+
+log "Checking this computer..."
+rc_preflight_os 2>&1 | tee -a "$LOG_FILE"
+PREFLIGHT_RC=${PIPESTATUS[0]}
+# racecar-venv (~0.8 GB) and, on Mac/Linux, the simulator (~0.3 GB) go in the installer folder.
+rc_preflight_disk "$NEO_DIR" 2000 "the installer folder" 2>&1 | tee -a "$LOG_FILE"
+[ "${PIPESTATUS[0]}" -eq 0 ] || PREFLIGHT_RC=1
+if [ "${1:-}" = "--check" ]; then
+    log_silent "========== SETUP LOG END (--check) =========="
+    exit "$PREFLIGHT_RC"
+fi
+if [ "$PREFLIGHT_RC" -ne 0 ]; then
+    log ""
+    log "Setup stopped before changing anything. See the messages above."
+    log_silent "========== SETUP LOG END (ABORTED: preflight) =========="
+    exit 1
+fi
+
 # Check if setup has already been run
 ALREADY_INSTALLED=false
 if [ -f "${SCRIPT_DIR}/.local_bashrc.sh" ] || [ -d "${NEO_DIR}/racecar-venv" ] || [ -d "${NEO_DIR}/RacecarNeo-Simulator" ]; then
@@ -153,6 +181,11 @@ if [ "$PLATFORM" == 'windows' ]; then
         exit 1
     fi
     SIM_DEST="${WIN_PROFILE_WSL}/RacecarNeo-Simulator"
+    rc_preflight_disk "$WIN_PROFILE_WSL" 1000 "the simulator (Windows drive)" 2>&1 | tee -a "$LOG_FILE"
+    if [ "${PIPESTATUS[0]}" -ne 0 ]; then
+        log_silent "========== SETUP LOG END (ABORTED: disk) =========="
+        exit 1
+    fi
 else
     SIM_DEST="${NEO_DIR}/RacecarNeo-Simulator"
 fi

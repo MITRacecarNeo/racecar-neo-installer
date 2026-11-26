@@ -4,7 +4,7 @@ Instructions for RACECAR Neo installation found [here](https://docs.google.com/d
 
 Template repository for native RACECAR installation (Entry Point)
 
-For Windows 10/11 (through WSL2), macOS, and Linux (Ubuntu 20.04+)
+For Windows 10/11 (through WSL 2), macOS 12 (Monterey) or newer, and Linux (Ubuntu 22.04 or 24.04)
 
 ## Prerequisites
 
@@ -12,6 +12,8 @@ For Windows 10/11 (through WSL2), macOS, and Linux (Ubuntu 20.04+)
 - **macOS:** an administrator account (setup installs Homebrew and the Xcode Command Line Tools if they are missing).
 - **Linux:** Ubuntu with `sudo` access (setup installs Python 3.9 from the deadsnakes PPA).
 - `git`, to clone this repository.
+
+`bash racecar-neo-installer/racecar-student/scripts/setup.sh --check` checks these requirements (operating system version, WSL version, free disk space) without installing anything. `setup.sh` runs the same checks first and stops, with alternatives, on Ubuntu older than 22.04 (Python 3.9 is no longer available there) and macOS older than 12 (RacecarSim v2.9.1+ needs macOS 12; the 2026-27 autograders need RacecarSim v2.9.4+).
 
 You do **not** need to install Python yourself. `setup.sh` installs Python 3.9 and creates a dedicated virtual environment (`racecar-venv`) with all of the RACECAR Python dependencies from `racecar-student/scripts/requirements.txt`.
 
