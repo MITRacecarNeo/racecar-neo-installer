@@ -34,21 +34,29 @@ Run `racecar help` for the full list of commands.
 
 ## Updating an existing installation
 
-Run `bash racecar-neo-installer/racecar-student/scripts/update.sh` and choose what to update:
-
-- `labs`: replaces your labs folder with a fresh copy for your curriculum (back up your work first!)
-- `library`: replaces the RACECAR library and reinstalls the Python dependencies
-- `sim`: replaces the simulator
-- `scripts`: updates the installer scripts (including the `racecar` tool) while keeping your configuration
-
-If your copy of `update.sh` does not offer `scripts` yet, update the scripts folder once with git from the `racecar-neo-installer` folder:
+**Close RacecarSim first**, then run one line. The usual upgrade is `all`: it updates the installer scripts, the simulator and the library together (they must match), and never touches your labs:
 
 ```bash
-git fetch origin main
-git checkout origin/main -- racecar-student/scripts
+bash racecar-neo-installer/racecar-student/scripts/update.sh all
 ```
 
-After updating the scripts, close and re-open your terminal to load the new `racecar` tool.
+`update.sh all` picks the simulator for the platform you installed (pass `--os windows`, `--os mac` or `--os linux` to choose). If your `update.sh` is too old to know `all` (its menu shows no `all` option), get the new scripts once with git, then run the line above:
+
+```bash
+cd racecar-neo-installer && git fetch origin main && git checkout origin/main -- racecar-student/scripts && cd ..
+```
+
+Run `update.sh` with no arguments for a menu, or name one part:
+
+- `all`: `scripts` + `sim` + `library` (recommended)
+- `labs`: replaces your labs folder with a fresh copy for your curriculum. Your current labs are moved to `racecar-student/labs_backup_<date>` first. Example: `update.sh labs --curriculum prereq`
+- `library`: replaces the RACECAR library, rewrites `racecar_student.pth` in `racecar-venv` (so `import racecar_core` works) and reinstalls `requirements.txt`
+- `sim`: replaces the simulator (refuses while RacecarSim is running). Example: `update.sh sim --os windows`
+- `scripts`: updates the installer scripts (including the `racecar` tool) while keeping your configuration
+
+Before doing anything else, `update.sh` downloads the latest installer scripts and re-runs the new `update.sh` (`--no-self-update` skips this). At the end it prints the simulator version and the library protocol and warns loudly if they do not match. The log is in `racecar-student/scripts/.logs/`.
+
+After updating, close and re-open your terminal to load the new `racecar` tool.
 
 ## Windows (WSL) notes
 
