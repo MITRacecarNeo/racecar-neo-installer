@@ -422,3 +422,91 @@ rc_write_wsl1_fallback() {
         echo "      echo 'export DISPLAY=localhost:42.0' >> ~/.bashrc"
     fi
 }
+
+# ----------------------------------------------------------------------------
+# Python 3.9 on macOS (RC27-02). Homebrew disabled python@3.9 on 2026-10-15, so it can no
+# longer be installed with brew. Order: RACECAR_PYTHON39, an existing python3.9, uv (installed
+# into ~/.local/bin by its official installer), then the python.org universal2 package.
+# RACECAR_PYTHON_PROVIDER=uv|pkg forces one installer (used by CI).
+# ----------------------------------------------------------------------------
+
+# _rc_is_python39 <path>: a runnable Python 3.9 that can create a venv with pip.
+_rc_is_python39() {
+    [ -n "$1" ] && [ -x "$1" ] || return 1
+    "$1" -c 'import sys, venv, ensurepip; sys.exit(sys.version_info[:2] != (3, 9))' >/dev/null 2>&1
+}
+
+# rc_find_python39: print an existing Python 3.9 interpreter, or fail.
+rc_find_python39() {
+    local c brew_prefix=""
+    command -v brew >/dev/null 2>&1 && brew_prefix=$(brew --prefix 2>/dev/null)
+    for c in "${RACECAR_PYTHON39:-}" \
+             "$(command -v python3.9 2>/dev/null)" \
+             /Library/Frameworks/Python.framework/Versions/3.9/bin/python3.9 \
+             "${brew_prefix:-/opt/homebrew}/opt/python@3.9/bin/python3.9" \
+             /usr/local/opt/python@3.9/bin/python3.9; do
+        if _rc_is_python39 "$c"; then
+            printf '%s\n' "$c"
+            return 0
+        fi
+    done
+    return 1
+}
+
+_rc_uv_path() {
+    if command -v uv >/dev/null 2>&1; then
+        command -v uv
+    elif [ -x "$HOME/.local/bin/uv" ]; then
+        echo "$HOME/.local/bin/uv"
+    fi
+}
+
+# rc_provision_python39_mac: print the path of a Python 3.9 interpreter, installing one if
+# needed. Progress goes to stderr; only the path goes to stdout.
+rc_provision_python39_mac() {
+    local provider="${RACECAR_PYTHON_PROVIDER:-auto}" py uv pkg
+    local pkg_url="https://www.python.org/ftp/python/3.9.13/python-3.9.13-macos11.pkg"
+    if [ "$provider" = auto ] && py=$(rc_find_python39); then
+        echo "Using the Python 3.9 already on this Mac: $py" >&2
+        printf '%s\n' "$py"
+        return 0
+    fi
+
+    if [ "$provider" = auto ] || [ "$provider" = uv ]; then
+        uv=$(_rc_uv_path)
+        if [ -z "$uv" ]; then
+            echo "Installing uv (Astral's Python installer) into ~/.local/bin..." >&2
+            curl -LsSf https://astral.sh/uv/install.sh \
+                | env UV_INSTALL_DIR="$HOME/.local/bin" UV_NO_MODIFY_PATH=1 INSTALLER_NO_MODIFY_PATH=1 sh >&2
+            uv=$(_rc_uv_path)
+        fi
+        if [ -n "$uv" ]; then
+            echo "Installing Python 3.9 with uv..." >&2
+            if "$uv" python install 3.9 >&2; then
+                py=$("$uv" python find 3.9 2>/dev/null)
+                if _rc_is_python39 "$py"; then
+                    printf '%s\n' "$py"
+                    return 0
+                fi
+            fi
+        fi
+        [ "$provider" = uv ] && { echo "uv could not provide Python 3.9." >&2; return 1; }
+        echo "uv could not provide Python 3.9; trying the python.org installer instead." >&2
+    fi
+
+    # python.org universal2 installer (Intel and Apple Silicon). Needs an administrator password.
+    pkg="${TMPDIR:-/tmp}/racecar-python-3.9.13-macos11.pkg"
+    echo "Downloading Python 3.9.13 from python.org..." >&2
+    curl -fL --retry 3 -o "$pkg" "$pkg_url" >&2 || { rm -f "$pkg"; return 1; }
+    if ! pkgutil --check-signature "$pkg" 2>/dev/null | grep -q "Python Software Foundation"; then
+        echo "The downloaded package is not signed by the Python Software Foundation; not installing it." >&2
+        rm -f "$pkg"
+        return 1
+    fi
+    echo "Installing Python 3.9.13 (you may be asked for your Mac password)..." >&2
+    sudo installer -pkg "$pkg" -target / >&2 || { rm -f "$pkg"; return 1; }
+    rm -f "$pkg"
+    py=/Library/Frameworks/Python.framework/Versions/3.9/bin/python3.9
+    _rc_is_python39 "$py" || return 1
+    printf '%s\n' "$py"
+}

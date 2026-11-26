@@ -9,7 +9,7 @@ For Windows 10/11 (through WSL 2), macOS 12 (Monterey) or newer, and Linux (Ubun
 ## Prerequisites
 
 - **Windows:** WSL2 with an Ubuntu distribution. Run every command below in the **WSL (Ubuntu) terminal**, not PowerShell or Command Prompt.
-- **macOS:** an administrator account (setup installs Homebrew and the Xcode Command Line Tools if they are missing).
+- **macOS:** macOS 12 or newer and an administrator account (setup installs Homebrew and the Xcode Command Line Tools if they are missing). Homebrew no longer provides Python 3.9 (`python@3.9` was disabled on 2026-10-15), so setup uses a `python3.9` you already have, or installs one with [uv](https://docs.astral.sh/uv/) into your home folder, or (if that fails) the python.org 3.9.13 universal2 installer.
 - **Linux:** Ubuntu with `sudo` access (setup installs Python 3.9 from the deadsnakes PPA).
 - `git`, to clone this repository.
 

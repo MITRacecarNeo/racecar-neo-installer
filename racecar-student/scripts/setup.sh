@@ -210,7 +210,14 @@ LIB_CLONE_LOG="${LOG_DIR}/.clone_lib.tmp"
 LABS_CLONE_LOG="${LOG_DIR}/.clone_labs.tmp"
 
 # --depth 1 implies --single-branch; -b PLATFORM still selects sim's branch.
-git clone --depth 1 --progress -b "${PLATFORM}" "${SIM_URL}" "${SIM_DEST}" >"${SIM_CLONE_LOG}" 2>&1 &
+# RACECAR_SKIP_SIM=1 skips the simulator download (~300 MB), e.g. for CI. Default: off.
+if [ "${RACECAR_SKIP_SIM:-0}" = 1 ]; then
+    log "RACECAR_SKIP_SIM=1: not downloading the simulator."
+    mkdir -p "${SIM_DEST}"
+    true &
+else
+    git clone --depth 1 --progress -b "${PLATFORM}" "${SIM_URL}" "${SIM_DEST}" >"${SIM_CLONE_LOG}" 2>&1 &
+fi
 SIM_PID=$!
 git clone --depth 1 --progress "${LIB_URL}" "${LIB_TMP}" >"${LIB_CLONE_LOG}" 2>&1 &
 LIB_PID=$!
@@ -481,32 +488,46 @@ elif [ "$PLATFORM" == 'mac' ]; then
         run_cmd xcode-select --install
     fi
 
-    run_cmd /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+    # Homebrew: install it only if it is missing, then load it into THIS shell. On Apple Silicon
+    # /opt/homebrew/bin is not on PATH until brew shellenv runs, so later brew calls in the same
+    # run would fail with "command not found".
+    if ! command -v brew >/dev/null 2>&1 && [ ! -x /opt/homebrew/bin/brew ] && [ ! -x /usr/local/bin/brew ]; then
+        run_cmd /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+    fi
+    BREW_BIN=""
+    for b in /opt/homebrew/bin/brew /usr/local/bin/brew "$(command -v brew 2>/dev/null)"; do
+        if [ -n "$b" ] && [ -x "$b" ]; then BREW_BIN="$b"; break; fi
+    done
+    if [ -n "$BREW_BIN" ]; then
+        eval "$("$BREW_BIN" shellenv)"
+        BREW_LINE="eval \"\$(${BREW_BIN} shellenv)\""
+        for f in ~/.zprofile ~/.bash_profile; do
+            grep -qxF "$BREW_LINE" "$f" 2>/dev/null || echo "$BREW_LINE" >> "$f"
+        done
+        run_cmd brew install python3
+    else
+        log "Homebrew is not available; continuing without it (it is not needed for racecar-venv)."
+    fi
 
-    echo 'eval "$(/opt/homebrew/bin/brew shellenv)"' >> ~/.zprofile
-    echo 'eval "$(/opt/homebrew/bin/brew shellenv)"' >> ~/.bash_profile
-
-    run_cmd brew install python3
-
-    echo 'export PATH="/usr/local/opt/python/libexec/bin:$PATH"' >> ~/.zprofile
-    echo 'export PATH="/usr/local/opt/python/libexec/bin:$PATH"' >> ~/.bash_profile
-
-    run_cmd python3 -m pip install --upgrade pip
-
-    # Set up venv on mac
-    run_cmd brew install python@3.9
-
-    if ! command -v python3.9 &> /dev/null; then
+    # Python 3.9 for racecar-venv. Homebrew disabled python@3.9 on 2026-10-15, so
+    # 'brew install python@3.9' fails. rc_provision_python39_mac uses an existing python3.9,
+    # else installs one with uv (into your home folder) or from python.org (RC27-02).
+    log "Finding or installing Python 3.9..."
+    PYTHON39=$(rc_provision_python39_mac 2> >(tee -a "$LOG_FILE" >&2))
+    if [ -z "$PYTHON39" ]; then
         log ""
-        echo -e "\e[1;31m[ERROR] Python 3.9 installation failed. Cannot continue setup.\e[0m"
-        log "Try running: brew install python@3.9 manually to see the error."
+        printf '\033[1;31m[ERROR] Python 3.9 installation failed. Cannot continue setup.\033[0m\n'
+        log "Install Python 3.9.13 from https://www.python.org/downloads/release/python-3913/"
+        log "(macOS 64-bit universal2 installer), open a new Terminal, check 'python3.9 --version',"
+        log "then delete the racecar-neo-installer folder, clone it again and re-run setup.sh."
         log_silent "========== SETUP LOG END (ABORTED) =========="
         exit 1
     fi
+    log "Using Python 3.9: ${PYTHON39}"
 
-    cd "$SCRIPT_DIR"/../..
+    cd "$SCRIPT_DIR"/../.. || exit 1
     log "Creating Python 3.9 virtual environment..."
-    run_cmd python3.9 -m venv racecar-venv
+    run_cmd "$PYTHON39" -m venv racecar-venv
 
     # Activate venv, upgrade pip, and install requirements
     if [ -f "${NEO_DIR}/racecar-venv/bin/activate" ]; then
@@ -614,7 +635,9 @@ check_warn() {
 }
 
 # 1. Simulator folder
-if [ -d "${NEO_DIR}/RacecarNeo-Simulator" ]; then
+if [ "${RACECAR_SKIP_SIM:-0}" = 1 ]; then
+    check_warn "Simulator download skipped (RACECAR_SKIP_SIM=1): run update.sh sim to install it"
+elif [ -d "${NEO_DIR}/RacecarNeo-Simulator" ]; then
     check_pass "Simulator folder exists"
 else
     check_fail "Simulator folder not found"
