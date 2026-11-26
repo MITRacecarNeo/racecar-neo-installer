@@ -527,3 +527,31 @@ rc_print_curricula() {
     echo "  Choose the option your course's setup page names. Not sure? Ask your instructor first:"
     echo "  changing later means 'update.sh labs' (your labs are backed up, not merged)."
 }
+
+# ----------------------------------------------------------------------------
+# How to start the simulator (RC27-15), printed at the end of setup.sh.
+# rc_print_sim_start <platform> <neo_dir> [windows profile, e.g. C:\Users\you]
+# ----------------------------------------------------------------------------
+rc_print_sim_start() {
+    local platform="$1" neo_dir="$2" win_profile="${3:-%USERPROFILE%}" build
+    build=$(basename "$(find -L "${neo_dir}/RacecarNeo-Simulator" -maxdepth 1 -mindepth 1 -type d -name 'RacecarSim_*' 2>/dev/null | head -n1)")
+    [ "$build" = "." ] && build=""
+    echo "How to start the simulator:"
+    echo "  racecar open_sim                  launches RacecarSim"
+    case "$platform" in
+        windows)
+            local bs='\' exe=""
+            [ -n "$build" ] && exe="${bs}${build}${bs}RacecarSim.exe"
+            printf '  Windows folder: %s%sRacecarNeo-Simulator%s\n' "$win_profile" "$bs" "$exe"
+            echo "                  (you can pin RacecarSim.exe from there; never start it from a"
+            printf '                  %s%swsl.localhost path: Windows cannot load its DLLs from there)\n' "$bs" "$bs"
+            ;;
+        mac)
+            printf '  Mac folder:     %s/RacecarNeo-Simulator%s\n' "$neo_dir" "${build:+/$build}"
+            ;;
+        *)
+            printf '  Linux folder:   %s/RacecarNeo-Simulator%s\n' "$neo_dir" "${build:+/$build}"
+            ;;
+    esac
+    echo "  Then run a program in it:  racecar cd && racecar sim demo.py"
+}

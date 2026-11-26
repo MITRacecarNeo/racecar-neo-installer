@@ -888,6 +888,10 @@ else
 fi
 echo ""
 
+# How to start the simulator (RC27-15): 'racecar open_sim', and on Windows the real folder.
+rc_print_sim_start "$PLATFORM" "$NEO_DIR" "${WIN_PROFILE:-}" | tee -a "$LOG_FILE"
+echo ""
+
 echo -e "\e[1;32mRACECAR Neo Setup Complete.\e[0m"
 
 log_silent "========== SETUP LOG END =========="
