@@ -364,7 +364,8 @@ if [ "$PLATFORM" == 'windows' ]; then
     # DISPLAY intentionally NOT set on WSL2: WSLg auto-injects DISPLAY=:0 before
     # .bashrc; hardcoding "localhost:42.0" (legacy XLaunch) breaks Qt/cv2.imshow.
     # (WSL1 has no WSLg: see the fallback below.)
-    echo "RACECAR_ABSOLUTE_PATH=${RACECAR_DIR}
+    # %q quotes the path (spaces etc.): .config is sourced by every new shell.
+    echo "RACECAR_ABSOLUTE_PATH=$(printf '%q' "${RACECAR_DIR}")
 RACECAR_IP=127.0.0.1
 RACECAR_TEAM=student
 RACECAR_CONFIG_LOADED=TRUE" > "${SCRIPT_DIR}/.config"
@@ -452,7 +453,8 @@ elif [ "$PLATFORM" == 'linux' ]; then
     log_silent "Writing .config file..."
 
     # UDP buffer tuning lives in _racecar_tune_udp (lazy, called from 'racecar sim').
-    echo "RACECAR_ABSOLUTE_PATH=${RACECAR_DIR}
+    # %q quotes the path (spaces etc.): .config is sourced by every new shell.
+    echo "RACECAR_ABSOLUTE_PATH=$(printf '%q' "${RACECAR_DIR}")
 RACECAR_IP=127.0.0.1
 RACECAR_TEAM=student
 RACECAR_CONFIG_LOADED=TRUE" > "${SCRIPT_DIR}/.config"
@@ -554,7 +556,8 @@ elif [ "$PLATFORM" == 'mac' ]; then
     log_silent "Writing .config file..."
 
     # UDP buffer tuning lives in _racecar_tune_udp (lazy, called from 'racecar sim').
-    echo "RACECAR_ABSOLUTE_PATH=${RACECAR_DIR}
+    # %q quotes the path (spaces etc.): .config is sourced by every new shell.
+    echo "RACECAR_ABSOLUTE_PATH=$(printf '%q' "${RACECAR_DIR}")
 RACECAR_IP=127.0.0.1
 RACECAR_TEAM=student
 RACECAR_CONFIG_LOADED=TRUE" > "${SCRIPT_DIR}/.config"

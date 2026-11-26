@@ -219,6 +219,13 @@ rc_migrate_legacy_install() {
         fi
         echo "Created .local_bashrc.sh and updated your shell startup file (old installer layout)"
     fi
+    # Older setup.sh wrote RACECAR_ABSOLUTE_PATH unquoted: with a space in the path every new
+    # shell printed an error and the racecar tool lost the labs folder. Re-quote it.
+    if [ -f "$cfg" ] && grep -qE '^RACECAR_ABSOLUTE_PATH=[^"'"'"'\\]*[[:space:]]' "$cfg"; then
+        _rc_filter_file "$cfg" '/^RACECAR_ABSOLUTE_PATH=/d'
+        printf 'RACECAR_ABSOLUTE_PATH=%q\n' "$(dirname "$script_dir")" >> "$cfg"
+        echo "Fixed .config: quoted RACECAR_ABSOLUTE_PATH (the path contains spaces)"
+    fi
     # WSL 1 needs the fallback settings (RC27-01); WSL 2 is strongly recommended instead.
     if [ "$wsl" = 1 ] && [ -f "$cfg" ] && ! grep -q '# RACECAR_WSL1_FALLBACK$' "$cfg"; then
         rc_wsl1_message
