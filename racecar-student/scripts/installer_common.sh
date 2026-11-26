@@ -199,11 +199,12 @@ rc_migrate_legacy_install() {
     local neo_dir="$1" script_dir="$2" wsl="${3:-0}" cfg stamp keep line
     cfg="${script_dir}/.config"
     stamp=$(date '+%Y-%m-%d_%H-%M-%S')
-    if [ -f "$cfg" ] && grep -qvE '^[[:space:]]*($|#|RACECAR_[A-Z_]+=)' "$cfg"; then
+    # Lines a current .config may hold: RACECAR_* settings and the tagged WSL 1 fallback.
+    keep='^[[:space:]]*($|#|RACECAR_[A-Z_]+=)|# RACECAR_WSL1_FALLBACK$'
+    # On WSL1 an exported DISPLAY (XLaunch/Xming) is still needed: keep it.
+    [ "$wsl" = 1 ] && keep='^[[:space:]]*($|#|RACECAR_[A-Z_]+=|export DISPLAY=)|# RACECAR_WSL1_FALLBACK$'
+    if [ -f "$cfg" ] && grep -qvE "$keep" "$cfg"; then
         cp "$cfg" "${cfg}.backup_${stamp}"
-        keep='^[[:space:]]*($|#|RACECAR_[A-Z_]+=)'
-        # On WSL1 an exported DISPLAY (XLaunch/Xming) is still needed: keep it.
-        [ "$wsl" = 1 ] && keep='^[[:space:]]*($|#|RACECAR_[A-Z_]+=|export DISPLAY=)'
         grep -E "$keep" "${cfg}.backup_${stamp}" > "$cfg"
         echo "Updated .config: removed old commands (saved a copy as .config.backup_${stamp})"
         while IFS= read -r line; do
@@ -217,6 +218,11 @@ rc_migrate_legacy_install() {
             rc_wire_rc_file "$HOME/.zshrc" "$neo_dir" "$script_dir"
         fi
         echo "Created .local_bashrc.sh and updated your shell startup file (old installer layout)"
+    fi
+    # WSL 1 needs the fallback settings (RC27-01); WSL 2 is strongly recommended instead.
+    if [ "$wsl" = 1 ] && [ -f "$cfg" ] && ! grep -q '# RACECAR_WSL1_FALLBACK$' "$cfg"; then
+        rc_wsl1_message
+        rc_write_wsl1_fallback "$cfg"
     fi
     return 0
 }
@@ -376,4 +382,43 @@ rc_preflight_disk() {
     echo "       Free some space on the drive that holds $1, then run setup.sh again."
     [ "${RACECAR_IGNORE_PREFLIGHT:-0}" = 1 ] && { _rc_yellow "[WARN] RACECAR_IGNORE_PREFLIGHT=1: continuing anyway."; return 0; }
     return 1
+}
+
+# ----------------------------------------------------------------------------
+# WSL 1 fallback (RC27-01). WSL 2 is required; for students who must stay on WSL 1 this writes
+# the documented fallback into .config: RACECAR_SIM_IP=127.0.0.1 (WSL 1 shares localhost with
+# Windows) and, only if an X server (XLaunch/Xming, display 42) answers, DISPLAY=localhost:42.0.
+# Lines are tagged so they can be found and rewritten.
+# ----------------------------------------------------------------------------
+RC_WSL1_TAG='# RACECAR_WSL1_FALLBACK'
+
+# rc_xserver_answers [display]: true when an X server accepts TCP connections on
+# 127.0.0.1:(6000 + display).
+rc_xserver_answers() {
+    local port=$((6000 + ${1:-42}))
+    if command -v timeout >/dev/null 2>&1; then
+        timeout 3 bash -c "exec 3<>/dev/tcp/127.0.0.1/${port}" 2>/dev/null
+    else
+        bash -c "exec 3<>/dev/tcp/127.0.0.1/${port}" 2>/dev/null
+    fi
+}
+
+# rc_write_wsl1_fallback <config file>: (re)write the WSL 1 fallback lines. Prints what it did.
+rc_write_wsl1_fallback() {
+    local cfg="$1"
+    [ -f "$cfg" ] || return 1
+    _rc_filter_file "$cfg" "/${RC_WSL1_TAG}\$/d"
+    printf 'export RACECAR_SIM_IP=127.0.0.1 %s\n' "$RC_WSL1_TAG" >> "$cfg"
+    echo "WSL 1 fallback: wrote RACECAR_SIM_IP=127.0.0.1 to .config (WSL 1 shares localhost with Windows)."
+    if grep -q '^[[:space:]]*export DISPLAY=' "$cfg"; then
+        echo "WSL 1 fallback: keeping the DISPLAY line already in .config."
+    elif rc_xserver_answers 42; then
+        printf 'export DISPLAY=localhost:42.0 %s\n' "$RC_WSL1_TAG" >> "$cfg"
+        echo "WSL 1 fallback: an X server answers on display 42: wrote DISPLAY=localhost:42.0 to .config."
+    else
+        _rc_yellow "WSL 1 fallback: no X server answers on display 42, so camera windows cannot open."
+        echo "  Best: convert to WSL 2 (see above). Otherwise start XLaunch (Display number 42,"
+        echo "  'Multiple windows', 'Start no client', tick 'Disable access control'), then run:"
+        echo "      echo 'export DISPLAY=localhost:42.0' >> ~/.bashrc"
+    fi
 }

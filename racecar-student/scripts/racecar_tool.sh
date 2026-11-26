@@ -52,9 +52,10 @@ _racecar_tune_udp() {
 # explicitly set RACECAR_SIM_IP is always respected.
 _racecar_relay_wanted() {
   [ "${RACECAR_SIM_RELAY:-1}" != "0" ] || return 1
-  [ -z "$RACECAR_SIM_IP" ] || return 1
-  # WSL2 only: its kernel release contains "WSL2"; WSL1 and native Linux do not.
-  grep -qi "WSL2" /proc/sys/kernel/osrelease 2>/dev/null || return 1
+  [ -z "${RACECAR_SIM_IP:-}" ] || return 1
+  # WSL2 only: its kernel release contains "microsoft-standard" (and "WSL2" since 5.10);
+  # WSL1 ("4.4.0-...-Microsoft") and native Linux do not.
+  grep -qiE "WSL2|microsoft-standard" "${RACECAR_PROC_DIR:-/proc}/sys/kernel/osrelease" 2>/dev/null || return 1
   # Not mirrored mode. Older WSL builds without wslinfo only support NAT.
   local mode
   mode=$(wslinfo --networking-mode 2>/dev/null | tr -d '\r')

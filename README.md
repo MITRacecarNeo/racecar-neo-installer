@@ -62,6 +62,8 @@ After updating, close and re-open your terminal to load the new `racecar` tool.
 
 ## Windows (WSL) notes
 
+- **WSL 2 is required.** Check with `wsl -l -v` in PowerShell (VERSION column). `setup.sh` and `diagnose.py` detect WSL 1 and print the conversion command, `wsl --set-version <distro name> 2` (your files are kept). If you must stay on WSL 1, `setup.sh` (and `update.sh scripts`) write the fallback to `racecar-student/scripts/.config`: `RACECAR_SIM_IP=127.0.0.1`, and `DISPLAY=localhost:42.0` only if an X server (XLaunch/Xming, display 42) is running at that moment.
+
 - The simulator is installed on the Windows drive at `%USERPROFILE%\RacecarNeo-Simulator` (Windows cannot load the simulator's DLLs from a WSL path). `racecar-neo-installer/RacecarNeo-Simulator` is a link to that folder.
 - **No Windows Firewall rule is needed.** In WSL2's default (NAT) networking mode, `racecar sim` automatically starts a small relay that carries simulator traffic between WSL and Windows. Set `RACECAR_SIM_RELAY=0` to turn the relay off.
 - Run simulator programs with `racecar sim`. Running a lab directly with `python3 lab.py -s` (or VS Code's Run button) skips the relay, and camera labs may freeze.

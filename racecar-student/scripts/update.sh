@@ -293,9 +293,7 @@ fi
 # shellcheck source=installer_common.sh
 . "${SCRIPT_DIR}/installer_common.sh"
 
-WSL_VERSION=0
-grep -qi microsoft /proc/version 2>/dev/null && WSL_VERSION=2
-grep -q -- '-Microsoft' /proc/sys/kernel/osrelease 2>/dev/null && WSL_VERSION=1
+WSL_VERSION=$(rc_wsl_version)
 
 # Old installers (before May 2026) wired the shell differently; bring that up to date.
 if [ "$ACTION" = scripts ] || [ "$ACTION" = all ]; then

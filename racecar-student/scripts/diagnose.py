@@ -14,6 +14,33 @@ import subprocess
 import os
 import sys
 
+# Test hook: a directory standing in for /proc.
+PROC = os.environ.get("RACECAR_PROC_DIR", "/proc")
+
+
+def wsl_version():
+    """0 outside WSL, 1 for WSL 1, 2 for WSL 2.
+
+    Kernel release: WSL 1 "4.4.0-19041-Microsoft"; WSL 2 "...-microsoft-standard-WSL2"
+    (older WSL 2 kernels: "4.19.x-microsoft-standard").
+    """
+    try:
+        with open(os.path.join(PROC, "version")) as f:
+            if "microsoft" not in f.read().lower():
+                return 0
+    except OSError:
+        return 0
+    try:
+        with open(os.path.join(PROC, "sys", "kernel", "osrelease")) as f:
+            release = f.read()
+    except OSError:
+        return 2
+    if "wsl2" in release.lower() or "microsoft-standard" in release.lower():
+        return 2
+    if "Microsoft" in release:
+        return 1
+    return 2
+
 
 def resolve_sim_ip():
     """Resolve the simulator IP using the same logic as racecar_core_sim.py."""
@@ -24,7 +51,7 @@ def resolve_sim_ip():
     # Check if we are running in WSL2
     is_wsl2 = False
     try:
-        with open("/proc/version") as f:
+        with open(os.path.join(PROC, "version")) as f:
             is_wsl2 = "microsoft" in f.read().lower()
     except OSError:
         pass
@@ -109,11 +136,7 @@ def relay_applies():
         return False, "disabled by RACECAR_SIM_RELAY=0"
     if os.environ.get("RACECAR_SIM_IP"):
         return False, "RACECAR_SIM_IP is set explicitly"
-    try:
-        with open("/proc/sys/kernel/osrelease") as f:
-            if "wsl2" not in f.read().lower():
-                return False, "not running in WSL2"
-    except OSError:
+    if wsl_version() != 2:
         return False, "not running in WSL2"
     try:
         mode = subprocess.run(
@@ -195,6 +218,27 @@ def main():
     print()
 
     issues = []
+
+    # 0. WSL version: RACECAR Neo needs WSL 2 on Windows
+    wsl = wsl_version()
+    if wsl == 2:
+        print("[0] WSL: WSL 2 (required for RACECAR Neo): OK")
+    elif wsl == 1:
+        distro = os.environ.get("WSL_DISTRO_NAME") or "<distro name from wsl -l -v>"
+        print("[0] WSL: WSL 1. RACECAR Neo needs WSL 2 (the simulator only accepts programs on")
+        print("    the same computer or in WSL 2, and WSL 1 has no WSLg for camera windows).")
+        print(f"    Convert (your files are kept): close Ubuntu, then in PowerShell run")
+        print(f"        wsl --set-version {distro} 2")
+        print("    If you must stay on WSL 1, you need RACECAR_SIM_IP=127.0.0.1 and an X server")
+        print("    (XLaunch, display 42) with DISPLAY=localhost:42.0; update.sh scripts writes them.")
+        issues.append(f"WSL 1: convert with 'wsl --set-version {distro} 2' in PowerShell")
+        if not os.environ.get("RACECAR_SIM_IP"):
+            issues.append(
+                "WSL 1 without RACECAR_SIM_IP=127.0.0.1: the library may send to your router"
+                " instead of the simulator"
+            )
+        if not os.environ.get("DISPLAY"):
+            issues.append("WSL 1 without DISPLAY: camera windows (cv2.imshow) cannot open")
 
     # 1. Resolve simulator IP
     sim_ip, ip_source = resolve_sim_ip()

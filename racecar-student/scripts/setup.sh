@@ -346,12 +346,20 @@ if [ "$PLATFORM" == 'windows' ]; then
 
     log_silent "Writing .config file..."
 
-    # DISPLAY intentionally NOT set: WSL2+WSLg auto-injects DISPLAY=:0 before
+    # DISPLAY intentionally NOT set on WSL2: WSLg auto-injects DISPLAY=:0 before
     # .bashrc; hardcoding "localhost:42.0" (legacy XLaunch) breaks Qt/cv2.imshow.
+    # (WSL1 has no WSLg: see the fallback below.)
     echo "RACECAR_ABSOLUTE_PATH=${RACECAR_DIR}
 RACECAR_IP=127.0.0.1
 RACECAR_TEAM=student
 RACECAR_CONFIG_LOADED=TRUE" > "${SCRIPT_DIR}/.config"
+
+    # WSL 2 is required (RC27-01). A student who must stay on WSL 1 gets the documented
+    # fallback: RACECAR_SIM_IP=127.0.0.1, and DISPLAY=localhost:42.0 only if an X server answers.
+    if [ "$(rc_wsl_version)" = 1 ]; then
+        rc_wsl1_message 2>&1 | tee -a "$LOG_FILE"
+        rc_write_wsl1_fallback "${SCRIPT_DIR}/.config" 2>&1 | tee -a "$LOG_FILE"
+    fi
 
     log_silent "Writing .local_bashrc.sh..."
 
@@ -731,15 +739,12 @@ if [ "$PLATFORM" == 'windows' ]; then
     WSL_NET_MODE="unknown"
     SIM_IP="unknown"
 
-    # WSL2's kernel release contains "WSL2"; WSL1's doesn't. osrelease is
-    # the authoritative source (more reliable than /proc/version).
-    if grep -qi "microsoft" /proc/version 2>/dev/null; then
-        if grep -qi "WSL2" /proc/sys/kernel/osrelease 2>/dev/null; then
-            WSL_VERSION="WSL2"
-        else
-            WSL_VERSION="WSL1"
-        fi
-    fi
+    # Kernel release: WSL1 "4.4.0-19041-Microsoft", WSL2 "...-microsoft-standard[-WSL2]"
+    # (rc_wsl_version; older WSL2 kernels have no "WSL2" in the name).
+    case "$(rc_wsl_version)" in
+        1) WSL_VERSION="WSL1" ;;
+        2) WSL_VERSION="WSL2" ;;
+    esac
 
     # Detect networking mode and resolve simulator IP
     if [ "$WSL_VERSION" == "WSL1" ]; then
@@ -763,7 +768,13 @@ if [ "$PLATFORM" == 'windows' ]; then
         fi
     fi
 
-    check_pass "WSL environment: ${WSL_VERSION}, networking: ${WSL_NET_MODE}"
+    if [ "$WSL_VERSION" == "WSL1" ]; then
+        # Not a failed check (the fallback in .config lets WSL1 work), but WSL2 is required by
+        # the current simulator and relay.
+        check_warn "WSL environment: WSL1. RACECAR Neo needs WSL 2: in PowerShell run  wsl --set-version ${WSL_DISTRO_NAME:-<distro>} 2  (WSL 1 fallback written to .config)"
+    else
+        check_pass "WSL environment: ${WSL_VERSION}, networking: ${WSL_NET_MODE}"
+    fi
     log_silent "  Simulator IP will resolve to: ${SIM_IP}"
 
     # 'racecar sim' uses the sim relay only on WSL2 in NAT mode (see racecar_tool.sh); WSL1 and
