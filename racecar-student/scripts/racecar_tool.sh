@@ -46,20 +46,24 @@ _racecar_tune_udp() {
 # 127.0.0.1 inside WSL, and its Windows half talks to RacecarSim on Windows' 127.0.0.1. No
 # firewall rule is needed.
 #
-# The relay is used ONLY on WSL2 in NAT mode. WSL1 and mirrored mode share localhost with
-# Windows, so the relay's ports would collide with the simulator's; those setups (and macOS /
-# Linux) keep the direct path unchanged. RACECAR_SIM_RELAY=0 disables the relay, and an
-# explicitly set RACECAR_SIM_IP is always respected.
+# By default the relay is used ONLY on WSL2 in NAT mode. WSL1 and mirrored mode share
+# localhost with Windows, so the relay's ports may collide with the simulator's; those setups
+# (and macOS / Linux) keep the direct path unchanged.
+#   RACECAR_SIM_RELAY=0  never use the relay.
+#   RACECAR_SIM_RELAY=1  also use it in WSL2 mirrored mode (opt-in, not verified: the relay's
+#                        notes say camera datagrams are lost in mirrored mode too). If the
+#                        relay cannot start, 'racecar sim' falls back to the direct path.
+# An explicitly set RACECAR_SIM_IP is always respected (no relay).
 _racecar_relay_wanted() {
-  [ "${RACECAR_SIM_RELAY:-1}" != "0" ] || return 1
+  [ "${RACECAR_SIM_RELAY:-}" != "0" ] || return 1
   [ -z "${RACECAR_SIM_IP:-}" ] || return 1
   # WSL2 only: its kernel release contains "microsoft-standard" (and "WSL2" since 5.10);
   # WSL1 ("4.4.0-...-Microsoft") and native Linux do not.
   grep -qiE "WSL2|microsoft-standard" "${RACECAR_PROC_DIR:-/proc}/sys/kernel/osrelease" 2>/dev/null || return 1
-  # Not mirrored mode. Older WSL builds without wslinfo only support NAT.
+  # Not mirrored mode, unless forced. Older WSL builds without wslinfo only support NAT.
   local mode
   mode=$(wslinfo --networking-mode 2>/dev/null | tr -d '\r')
-  [ "$mode" != "mirrored" ]
+  [ "$mode" != "mirrored" ] || [ "${RACECAR_SIM_RELAY:-}" = "1" ]
 }
 
 # Stop relays left behind by an earlier run (for example, a terminal closed mid-lab). They hold

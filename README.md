@@ -66,6 +66,7 @@ After updating, close and re-open your terminal to load the new `racecar` tool.
 
 - The simulator is installed on the Windows drive at `%USERPROFILE%\RacecarNeo-Simulator` (Windows cannot load the simulator's DLLs from a WSL path). `racecar-neo-installer/RacecarNeo-Simulator` is a link to that folder.
 - **No Windows Firewall rule is needed.** In WSL2's default (NAT) networking mode, `racecar sim` automatically starts a small relay that carries simulator traffic between WSL and Windows. Set `RACECAR_SIM_RELAY=0` to turn the relay off.
+- **WSL2 mirrored networking** (`networkingMode=mirrored` in `%USERPROFILE%\.wslconfig`; check with `wslinfo --networking-mode`): `racecar sim` connects directly, without the relay. If camera labs freeze, switch back to NAT (remove that line, run `wsl --shutdown`, reopen Ubuntu), or try the relay with `RACECAR_SIM_RELAY=1 racecar sim <file.py>` (experimental: not yet verified in mirrored mode; if the relay cannot start, `racecar sim` falls back to the direct connection). `diagnose.py` reports the mode.
 - Run simulator programs with `racecar sim`. Running a lab directly with `python3 lab.py -s` (or VS Code's Run button) skips the relay, and camera labs may freeze.
 - If the simulator will not connect, run `python3 racecar-neo-installer/racecar-student/scripts/diagnose.py` and share its output with your instructor.
 

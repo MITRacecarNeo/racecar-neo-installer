@@ -129,27 +129,44 @@ def check_local_bind():
 def relay_applies():
     """Whether 'racecar sim' uses the sim relay here (same gate as racecar_tool.sh).
 
-    Returns (applies, reason). The relay is used only on WSL2 in NAT mode; WSL1 and
-    mirrored mode share localhost with Windows and connect directly.
+    Returns (applies, reason). By default the relay is used only on WSL2 in NAT mode; WSL1
+    and mirrored mode share localhost with Windows and connect directly.
+    RACECAR_SIM_RELAY=0 disables it; RACECAR_SIM_RELAY=1 also uses it in mirrored mode.
     """
-    if os.environ.get("RACECAR_SIM_RELAY", "1") == "0":
+    if os.environ.get("RACECAR_SIM_RELAY", "") == "0":
         return False, "disabled by RACECAR_SIM_RELAY=0"
     if os.environ.get("RACECAR_SIM_IP"):
         return False, "RACECAR_SIM_IP is set explicitly"
     if wsl_version() != 2:
         return False, "not running in WSL2"
+    if wsl_networking_mode() == "mirrored":
+        if os.environ.get("RACECAR_SIM_RELAY", "") == "1":
+            return True, "WSL2 mirrored networking, forced by RACECAR_SIM_RELAY=1"
+        return False, "WSL2 mirrored networking"
+    return True, "WSL2 NAT networking"
+
+
+def wsl_networking_mode():
+    """'nat', 'mirrored', ... from wslinfo; '' when unknown (older WSL supports NAT only)."""
     try:
-        mode = subprocess.run(
+        return subprocess.run(
             ["wslinfo", "--networking-mode"],
             capture_output=True,
             text=True,
             timeout=5,
         ).stdout.strip()
     except Exception:
-        mode = ""  # older WSL without wslinfo supports NAT only
-    if mode == "mirrored":
-        return False, "WSL2 mirrored networking"
-    return True, "WSL2 NAT networking"
+        return ""
+
+
+MIRRORED_ADVICE = [
+    "    WSL2 mirrored networking: camera datagrams between WSL and Windows may be lost, and",
+    "    'racecar sim' does not use the relay here by default. If camera labs freeze:",
+    "      - switch WSL to NAT: remove networkingMode=mirrored from %USERPROFILE%\\.wslconfig,",
+    "        run 'wsl --shutdown' in PowerShell and reopen Ubuntu; or",
+    "      - try the relay anyway (experimental, not yet verified in mirrored mode):",
+    "        RACECAR_SIM_RELAY=1 racecar sim <file.py>",
+]
 
 
 INTEROP_HINT = (
@@ -278,9 +295,14 @@ def main():
 
     # 5. Simulator relay (WSL2 NAT only; replaces the old Windows Firewall rule)
     applies, reason = relay_applies()
+    mirrored = wsl_version() == 2 and wsl_networking_mode() == "mirrored"
     if not applies:
         print(f"[5] Simulator relay: not used ({reason})")
+        if mirrored:
+            print("\n".join(MIRRORED_ADVICE))
     else:
+        if mirrored:
+            print("\n".join(MIRRORED_ADVICE))
         relay_ok, relay_err = check_relay()
         if relay_ok:
             print(

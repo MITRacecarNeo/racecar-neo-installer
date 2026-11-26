@@ -780,7 +780,12 @@ if [ "$PLATFORM" == 'windows' ]; then
     # 'racecar sim' uses the sim relay only on WSL2 in NAT mode (see racecar_tool.sh); WSL1 and
     # mirrored mode share localhost with Windows and connect directly. Same gate as the tool.
     WSLINFO_MODE=$(wslinfo --networking-mode 2>/dev/null | tr -d '\r')
-    if [ "$WSL_VERSION" == "WSL2" ] && [ "$WSLINFO_MODE" != "mirrored" ]; then
+    if [ "$WSL_VERSION" == "WSL2" ] && [ "$WSLINFO_MODE" == "mirrored" ]; then
+        # RC27-14: the relay's notes say camera datagrams are lost in mirrored mode too, but the
+        # relay is not used there by default (not verified). Tell the student their options.
+        check_warn "WSL2 mirrored networking: if camera labs freeze, switch WSL to NAT (remove networkingMode=mirrored from %USERPROFILE%\\.wslconfig, then wsl --shutdown) or try RACECAR_SIM_RELAY=1 racecar sim <file> (experimental)"
+    fi
+    if [ "$WSL_VERSION" == "WSL2" ] && { [ "$WSLINFO_MODE" != "mirrored" ] || [ "${RACECAR_SIM_RELAY:-}" = "1" ]; }; then
         # The relay's Windows half must start and compile. With stdin closed at once, a
         # healthy relay exits 0 straight away. A failure is a warning, not a failed check:
         # 'racecar sim' falls back to the direct connection if the relay cannot start.
