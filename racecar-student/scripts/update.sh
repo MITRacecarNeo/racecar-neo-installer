@@ -136,6 +136,12 @@ log_silent "======================================"
 log 'Welcome to the RACECAR Neo command-line updating tool.'
 log "Update log: $LOG_FILE"
 
+# Helpers for the menus below (sourced again after the self-update).
+if [ -f "${SCRIPT_DIR}/installer_common.sh" ]; then
+    # shellcheck source=installer_common.sh
+    . "${SCRIPT_DIR}/installer_common.sh"
+fi
+
 # ============================================================================
 # What to update
 # ============================================================================
@@ -206,6 +212,7 @@ fi
 
 if [ "$ACTION" = labs ] && [ -z "$CURRICULUM" ]; then
     log 'Select your course curriculum: [oneshot, outreach, prereq, mites]'
+    type rc_print_curricula >/dev/null 2>&1 && rc_print_curricula
     select CURRICULUM in oneshot outreach prereq mites
     do
         case $CURRICULUM in

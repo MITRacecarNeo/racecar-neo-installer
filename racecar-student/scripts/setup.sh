@@ -146,6 +146,7 @@ do
 done
 
 log '[2/4] Select your course curriculum: [oneshot, outreach, prereq, mites]'
+rc_print_curricula
 select CURRICULUM in oneshot outreach prereq mites
 do
     case $CURRICULUM in
@@ -157,6 +158,13 @@ do
             ;;
     esac
 done
+# select ends with nothing chosen at end of input: stop before changing anything.
+if [ -z "$PLATFORM" ] || [ -z "$CURRICULUM" ]; then
+    log ""
+    log "[ERROR] No operating system or curriculum was selected. Run setup.sh again and type a number."
+    log_silent "========== SETUP LOG END (ABORTED) =========="
+    exit 1
+fi
 
 # Resolve simulator destination.
 # Windows: must clone to C: drive — UNC paths (\\wsl.localhost\...) block

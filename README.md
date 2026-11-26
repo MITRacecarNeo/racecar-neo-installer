@@ -22,7 +22,7 @@ You do **not** need to install Python yourself. `setup.sh` installs Python 3.9 a
 1. `cd` into the folder that you want to install your project files in (on Windows, a folder in your WSL home directory, such as `~`)
 2. run the command `git clone https://github.com/MITRacecarNeo/racecar-neo-installer.git`
 3. run the command `bash racecar-neo-installer/racecar-student/scripts/setup.sh`
-    - Follow the prompts to select your operating system (`windows`, `mac`, or `linux`) and your course curriculum (`oneshot`, `outreach`, `prereq`, or `mites`)
+    - Follow the prompts to select your operating system (`windows`, `mac`, or `linux`) and your course curriculum (`oneshot`, `outreach`, `prereq`, or `mites`; the menu explains each one; choose the one your course names)
     - Wait ~15 minutes as the libraries and dependencies install. You may be asked for your password.
     - Review the post-setup checks at the end. A setup log is saved in `racecar-student/scripts/.logs/`.
 4. Close and re-open your terminal (or run `source ~/.bashrc`, or `source ~/.zshrc` on macOS). This activates `racecar-venv` and loads the `racecar` command.

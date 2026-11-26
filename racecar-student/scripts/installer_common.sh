@@ -510,3 +510,20 @@ rc_provision_python39_mac() {
     _rc_is_python39 "$py" || return 1
     printf '%s\n' "$py"
 }
+
+# ----------------------------------------------------------------------------
+# Curriculum menu (RC27-03): one line per option so nobody has to pick blindly. The choice
+# decides which racecar-neo-<curriculum>-labs repository is cloned into racecar-student/labs.
+# Descriptions come from the repositories (GitHub descriptions / README, Nov 2026).
+# ----------------------------------------------------------------------------
+rc_print_curricula() {
+    echo "  oneshot   - demo and utility scripts (demo.py, test_core.py, HSV tuner) for short workshops"
+    echo "              and accelerated courses"
+    echo "  outreach  - introductory course labs, prerequisite and high-level robotics material"
+    echo "              (racecar-neo-outreach-labs, updated Oct 2026; templates have no sys.path lines)"
+    echo "  prereq    - BWSI Autonomous RACECAR prerequisite course labs (racecar-neo-prereq-labs,"
+    echo "              last updated Mar 2025; templates still have the sys.path lines)"
+    echo "  mites     - labs for the MITES Saturday Outreach courses"
+    echo "  Choose the option your course's setup page names. Not sure? Ask your instructor first:"
+    echo "  changing later means 'update.sh labs' (your labs are backed up, not merged)."
+}
