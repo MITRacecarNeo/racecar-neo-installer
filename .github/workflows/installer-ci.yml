@@ -83,6 +83,21 @@ jobs:
         run: brew info --json=v2 python@3.9 | python3 -c 'import json,sys; f=json.load(sys.stdin)["formulae"][0]; print("disabled:", f["disabled"], f.get("disable_date"))'
       - name: setup.sh --check
         run: bash "$HOME/racecar-neo-installer/racecar-student/scripts/setup.sh" --check
+      - name: What macOS says about python.org's Python 3.9 package (pkg only, informational)
+        if: matrix.provider == 'pkg'
+        continue-on-error: true
+        run: |
+          . racecar-student/scripts/installer_common.sh
+          sw_vers
+          pkg="$RUNNER_TEMP/python39-signature-check.pkg"
+          curl -fsSL --retry 3 -o "$pkg" "$RC_PY39_PKG_URL"
+          echo "--- pkgutil --check-signature"
+          rc=0; pkgutil --check-signature "$pkg" || rc=$?; echo "exit status $rc"
+          echo "--- spctl --assess --type install -vv"
+          rc=0; spctl --assess --type install -vv "$pkg" || rc=$?; echo "exit status $rc"
+          echo "--- installer's verdict"
+          rc_check_psf_pkg "$pkg" && echo "accepted" || echo "refused"
+          rm -f "$pkg"
       - name: setup.sh (2 = mac, 3 = prereq)
         run: |
           printf '2\n3\n' | bash "$HOME/racecar-neo-installer/racecar-student/scripts/setup.sh" | tee setup.out
