@@ -170,25 +170,17 @@ fi
 # Resolve simulator destination.
 # Windows: must clone to C: drive — UNC paths (\\wsl.localhost\...) block
 # RacecarSim.exe DLL loads (dstorage.dll and other Unity-bundled native DLLs).
-# cmd.exe runs from /tmp to dodge the UNC-cwd warning; %USERPROFILE% (not
-# %USERNAME%) is the on-disk folder name, so renamed accounts, Microsoft
-# accounts, and profile folders containing spaces all work.
+# %USERPROFILE% (not %USERNAME%) is the on-disk folder name, so renamed accounts, Microsoft
+# accounts, profile folders containing spaces and non-ASCII user names all work (RC27-58).
 if [ "$PLATFORM" == 'windows' ]; then
-    WIN_PROFILE=$(cd /tmp && cmd.exe /c "echo %USERPROFILE%" 2>/dev/null | tr -d '\r' | tail -n1)
-    if [ -z "$WIN_PROFILE" ]; then
+    if ! WIN_PROFILE_WSL=$(rc_win_profile_wsl); then
         log ""
-        echo -e "\e[1;31m[ERROR] Could not detect Windows user profile via cmd.exe.\e[0m"
-        log "WSL must be able to invoke cmd.exe to install the simulator on the Windows drive."
+        printf '\033[1;31m[ERROR] Could not find your Windows user folder, where the simulator is installed.\033[0m\n'
+        printf '%s\n' "$WIN_PROFILE_WSL" | tee -a "$LOG_FILE"
         log_silent "========== SETUP LOG END (ABORTED) =========="
         exit 1
     fi
-    WIN_PROFILE_WSL=$(wslpath -u "$WIN_PROFILE" 2>/dev/null)
-    if [ -z "$WIN_PROFILE_WSL" ] || [ ! -d "$WIN_PROFILE_WSL" ]; then
-        log ""
-        printf '\033[1;31m[ERROR] Windows profile path not accessible from WSL: %s\033[0m\n' "${WIN_PROFILE}"
-        log_silent "========== SETUP LOG END (ABORTED) =========="
-        exit 1
-    fi
+    WIN_PROFILE=$(wslpath -w "$WIN_PROFILE_WSL" 2>/dev/null)
     SIM_DEST="${WIN_PROFILE_WSL}/RacecarNeo-Simulator"
     rc_preflight_disk "$WIN_PROFILE_WSL" 1000 "the simulator (Windows drive)" 2>&1 | tee -a "$LOG_FILE"
     if [ "${PIPESTATUS[0]}" -ne 0 ]; then

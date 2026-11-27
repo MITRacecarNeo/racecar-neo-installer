@@ -431,6 +431,63 @@ rc_write_wsl1_fallback() {
 }
 
 # ----------------------------------------------------------------------------
+# Windows user folder seen from WSL (RC27-58).
+# ----------------------------------------------------------------------------
+
+_rc_win_profile_hint() {
+    echo "Tell the installer where your Windows user folder is, then run the same command again:"
+    # shellcheck disable=SC2016  # printed for the student to type, not expanded here
+    printf '    export RACECAR_WIN_PROFILE='"'"'C:\\Users\\<your Windows user folder>'"'"'\n'
+}
+
+# rc_win_profile_wsl: print the Windows user folder (%USERPROFILE%) as a WSL path, for example
+# /mnt/c/Users/you. If it cannot be found, print why (naming the RACECAR_WIN_PROFILE override)
+# and return 1. Order: RACECAR_WIN_PROFILE (C:\Users\you or a WSL path), then PowerShell with
+# UTF-8 output, then cmd.exe only if PowerShell gives no answer and cmd.exe's answer is plain
+# ASCII. cmd.exe prints in the console code page (737 on Greek Windows, also after
+# 'chcp 65001'), so a non-ASCII user name reaches wslpath as a folder that does not exist.
+# Both run from /tmp: Windows programs complain when started in a \\wsl.localhost folder.
+rc_win_profile_wsl() {
+    local win="" wsl bom
+    bom=$(printf '\357\273\277')
+    if [ -n "${RACECAR_WIN_PROFILE:-}" ]; then
+        win="$RACECAR_WIN_PROFILE"
+    else
+        if command -v powershell.exe >/dev/null 2>&1; then
+            # shellcheck disable=SC2016  # $env:USERPROFILE is PowerShell, not bash
+            win=$(cd /tmp && powershell.exe -NoLogo -NoProfile -NonInteractive -Command \
+                '[Console]::OutputEncoding = [Text.Encoding]::UTF8; $env:USERPROFILE' 2>/dev/null \
+                | tr -d '\r' | tail -n1)
+            win=${win#"$bom"}
+        fi
+        if [ -z "$win" ]; then
+            win=$(cd /tmp && cmd.exe /c "echo %USERPROFILE%" 2>/dev/null | tr -d '\r' | tail -n1)
+            if [ -n "$(printf '%s' "$win" | LC_ALL=C tr -d ' -~')" ]; then
+                echo "Your Windows user folder name has non-ASCII letters, and PowerShell did not answer."
+                echo "cmd.exe's answer is in the Windows console code page, which WSL cannot read."
+                _rc_win_profile_hint
+                return 1
+            fi
+        fi
+    fi
+    if [ -z "$win" ] || [ "$win" = "%USERPROFILE%" ]; then
+        echo "Could not detect your Windows user folder: WSL could not run powershell.exe or cmd.exe."
+        _rc_win_profile_hint
+        return 1
+    fi
+    case "$win" in
+        /*) wsl="$win" ;;
+        *)  wsl=$(wslpath -u "$win" 2>/dev/null) ;;
+    esac
+    if [ -z "$wsl" ] || [ ! -d "$wsl" ]; then
+        printf 'Windows profile path not accessible from WSL: %s\n' "$win"
+        _rc_win_profile_hint
+        return 1
+    fi
+    printf '%s\n' "$wsl"
+}
+
+# ----------------------------------------------------------------------------
 # Python 3.9 on macOS (RC27-02). Homebrew disabled python@3.9 on 2026-10-15, so it can no
 # longer be installed with brew. Order: RACECAR_PYTHON39, an existing python3.9, uv (installed
 # into ~/.local/bin by its official installer), then the python.org universal2 package.

@@ -384,7 +384,7 @@ update_library() {
 # Simulator
 # ============================================================================
 update_sim() {
-    local sim_dir win_profile win_profile_wsl new_dir
+    local sim_dir win_profile_wsl new_dir
     log '[2/3] Now updating the simulation folder...'
 
     # Deleting the simulator folder while RacecarSim runs fails half-way (Windows locks the
@@ -404,11 +404,10 @@ update_sim() {
         # See setup.sh: simulator lives on the Windows drive to
         # avoid the UNC-path DLL loader restriction;
         # NEO_DIR/RacecarNeo-Simulator is a symlink pointing to it.
-        win_profile=$(cd /tmp && cmd.exe /c "echo %USERPROFILE%" 2>/dev/null | tr -d '\r' | tail -n1)
-        [ -n "$win_profile" ] || abort "Could not detect Windows user profile via cmd.exe. WSL must be able to invoke cmd.exe to update the simulator on the Windows drive."
-        win_profile_wsl=$(wslpath -u "$win_profile" 2>/dev/null)
-        if [ -z "$win_profile_wsl" ] || [ ! -d "$win_profile_wsl" ]; then
-            abort "Windows profile path not accessible from WSL: ${win_profile}"
+        # The Windows user folder as a WSL path, also for non-ASCII user names (RC27-58).
+        if ! win_profile_wsl=$(rc_win_profile_wsl); then
+            abort "Could not find your Windows user folder, where the simulator is installed.
+${win_profile_wsl}"
         fi
         sim_dir="${win_profile_wsl}/RacecarNeo-Simulator"
     else
