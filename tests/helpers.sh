@@ -21,11 +21,42 @@ venv_template() {
     echo "$t"
 }
 
+# The sandbox never sees the machine's own Python versions, uv or pip by accident (a GitHub
+# runner has a uv and keeps actions/setup-python's Pythons outside /usr/bin):
+# - sandbox_sysbin: the system commands, minus uv/uvx, pip and versioned pythonX.Y (built once);
+# - sandbox_pythons: links pythonX.Y from the caller's PATH (e.g. setup-python's tool cache) into
+#   the sandbox's pybin, so tests use exactly those interpreters and hide_commands can hide them.
+sandbox_sysbin() {
+    local d="$TEST_ROOT/sysbin" f n
+    if [ ! -d "$d" ]; then
+        mkdir -p "$d.tmp"
+        for f in /usr/local/bin/* /usr/bin/* /bin/*; do
+            n=${f##*/}
+            case "$n" in
+                uv|uvx|pip|pip[0-9]*|python[0-9].[0-9]*|python[0-9]-config) continue ;;
+            esac
+            [ -e "$d.tmp/$n" ] || ln -s "$f" "$d.tmp/$n"
+        done
+        mv "$d.tmp" "$d"
+    fi
+    printf '%s\n' "$d"
+}
+
+sandbox_pythons() {
+    local v p
+    for v in 3.9 3.10 3.11 3.12 3.13 3.14 3.15; do
+        p=$(command -v "python$v" 2>/dev/null) || continue
+        ln -s "$p" "$1/python$v"
+    done
+}
+
 # sandbox_new <name>: fresh HOME, stub bin dir and fake GitHub for one test.
 sandbox_new() {
     SB="$TEST_ROOT/sb_$1"
-    rm -rf "$SB"; mkdir -p "$SB/home" "$SB/bin" "$SB/remotes" "$SB/state"
-    export SB HOME="$SB/home" PATH="$SB/bin:/usr/local/bin:/usr/bin:/bin"
+    rm -rf "$SB"; mkdir -p "$SB/home" "$SB/bin" "$SB/pybin" "$SB/remotes" "$SB/state"
+    sandbox_pythons "$SB/pybin"                      # still the caller's PATH here
+    PATH="$SB/bin:$SB/pybin:$(sandbox_sysbin)"
+    export SB HOME="$SB/home" PATH
     export GIT_CONFIG_GLOBAL="$HOME/.gitconfig" GIT_CONFIG_NOSYSTEM=1
     export PIP_NO_INDEX=1 PIP_DISABLE_PIP_VERSION_CHECK=1
     unset RACECAR_UPDATE_REEXEC RACECAR_SIM_IP RACECAR_SIM_RELAY RACECAR_CONFIG_LOADED VIRTUAL_ENV
@@ -168,7 +199,7 @@ make_fresh_installer() {
 hide_commands() {
     local d="$SB/sysbin" f n skip
     mkdir -p "$d"
-    for f in /usr/local/bin/* /usr/bin/* /bin/*; do
+    for f in "$SB/pybin"/* "$(sandbox_sysbin)"/*; do
         n=$(basename "$f"); skip=false
         # shellcheck disable=SC2254  # patterns are globs on purpose
         for h in "$@"; do case "$n" in $h) skip=true ;; esac; done
