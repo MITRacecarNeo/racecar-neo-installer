@@ -1,8 +1,9 @@
 name: installer-ci
 
 # ShellCheck, the hermetic installer tests, a real non-interactive Linux setup + upgrade on
-# Ubuntu 22.04 and 24.04, and the macOS Python 3.9 provisioning + setup path on macos-14
-# (Homebrew's python@3.9 is disabled since 2026-10-15). Nothing here pushes or publishes.
+# Ubuntu 22.04 and 24.04, and the macOS Python 3.9 provisioning + setup path on macOS 15 (Apple
+# silicon and Intel; Homebrew's python@3.9 is disabled since 2026-10-15). Nothing here pushes or
+# publishes.
 
 on:
   push:
@@ -16,7 +17,7 @@ jobs:
   shellcheck:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: ShellCheck (warnings and errors)
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq shellcheck
@@ -26,8 +27,8 @@ jobs:
   unit-tests:
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.9"
       - name: Hermetic installer tests (fake GitHub remotes, stub commands)
@@ -40,7 +41,7 @@ jobs:
         os: [ubuntu-22.04, ubuntu-24.04]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Place the installer where students clone it
         run: cp -r "$GITHUB_WORKSPACE" "$HOME/racecar-neo-installer"
       - name: setup.sh --check
@@ -58,7 +59,7 @@ jobs:
           bash "$HOME/racecar-neo-installer/racecar-student/scripts/update.sh" all --os linux --no-self-update | tee update.out
           grep -E "All [0-9]+ checks passed" update.out
           grep "Simulator and library match" update.out
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         if: always()
         with:
           name: linux-setup-logs-${{ matrix.os }}
@@ -68,13 +69,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        os: [macos-15, macos-15-intel]   # Apple silicon, Intel (GitHub retired macos-14)
         provider: [uv, pkg]   # RACECAR_PYTHON_PROVIDER: uv installer, or python.org universal2 pkg
-    runs-on: macos-14
+    runs-on: ${{ matrix.os }}
     env:
       RACECAR_SKIP_SIM: "1"   # skip the ~300 MB simulator download
       RACECAR_PYTHON_PROVIDER: ${{ matrix.provider }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Place the installer where students clone it
         run: cp -r "$GITHUB_WORKSPACE" "$HOME/racecar-neo-installer"
       - name: Homebrew refuses python@3.9 (the reason for RC27-02)
@@ -89,8 +91,8 @@ jobs:
         run: |
           "$HOME/racecar-neo-installer/racecar-venv/bin/python3" -c "import sys, numpy, cv2, racecar_core, racecar_utils; print(sys.version); assert sys.version_info[:2] == (3, 9)"
           zsh -ic 'racecar test'
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         if: always()
         with:
-          name: macos-setup-logs-${{ matrix.provider }}
+          name: macos-setup-logs-${{ matrix.os }}-${{ matrix.provider }}
           path: ~/racecar-neo-installer/racecar-student/scripts/.logs/
