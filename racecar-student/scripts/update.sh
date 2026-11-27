@@ -17,8 +17,7 @@
 # then re-runs the new update.sh, so an old installer never runs an old update procedure.
 
 # Marks this update.sh as understanding the arguments above; the self-update only re-runs a
-# new update.sh that has it.
-# shellcheck disable=SC2034  # read by grep in an older update.sh
+# new update.sh that has it, and never installs scripts with a lower number (RC27-57).
 UPDATE_PROTOCOL=2
 
 # Github locations of simulator, library, and curriculum (labs)
@@ -228,9 +227,11 @@ fi
 # Installer scripts
 # ============================================================================
 # Replace the installer-provided scripts with the latest ones. Local state (.config,
-# .local_bashrc.sh, logs) is never touched. Returns non-zero if nothing was updated.
+# .local_bashrc.sh, logs) is never touched.
+# Returns 0 when updated, 2 when the downloaded scripts are older than these (nothing is
+# changed: RC27-57), 1 on any other failure.
 update_scripts() {
-    local tmp new f rc=1
+    local tmp new f theirs rc=1
     # Clone into a temp dir inside NEO_DIR (same filesystem), then move each file into place.
     # mv on the same filesystem is an atomic rename to a new inode, so this running script
     # (which bash reads incrementally) keeps reading its old copy safely.
@@ -238,6 +239,15 @@ update_scripts() {
     log "Downloading the latest installer scripts..."
     if run_cmd git clone --depth 1 "${INSTALLER_URL}" "${tmp}/installer"; then
         new="${tmp}/installer/racecar-student/scripts"
+        # Never downgrade: GitHub main can be older than the installed scripts (a student or
+        # staff member running a newer branch). A missing marker means protocol 0.
+        theirs=$(sed -n 's/^UPDATE_PROTOCOL=\([0-9][0-9]*\).*/\1/p' "${new}/update.sh" 2>/dev/null | head -n1)
+        theirs=${theirs:-0}
+        if [ -d "$new" ] && [ "$theirs" -lt "$UPDATE_PROTOCOL" ]; then
+            log "The installer scripts on GitHub are older than yours (update protocol ${theirs} < ${UPDATE_PROTOCOL}); keeping yours."
+            rm -rf "${tmp}"
+            return 2
+        fi
         if [ -d "$new" ]; then
             while IFS= read -r f; do
                 f="${f#./}"
@@ -277,7 +287,11 @@ elif [ "$SELF_UPDATE" = 1 ] && [ "${RACECAR_UPDATE_REEXEC:-0}" != 1 ]; then
     # Refresh the scripts first, then hand over to the new update.sh (once: the re-run gets
     # RACECAR_UPDATE_REEXEC=1 and --no-self-update, so it can never loop).
     log '[2/3] Updating the installer scripts first (this file included)...'
-    if update_scripts; then
+    update_scripts
+    UPDATE_SCRIPTS_RC=$?
+    if [ "$UPDATE_SCRIPTS_RC" -eq 2 ]; then
+        log_silent "Kept the installed scripts (newer than GitHub); continuing with this update.sh."
+    elif [ "$UPDATE_SCRIPTS_RC" -eq 0 ]; then
         if grep -q '^UPDATE_PROTOCOL=' "${SCRIPT_DIR}/update.sh" 2>/dev/null; then
             REEXEC_ARGS=("$ACTION" --no-self-update)
             [ -n "$PLATFORM" ] && REEXEC_ARGS+=(--os "$PLATFORM")
