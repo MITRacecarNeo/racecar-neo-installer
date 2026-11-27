@@ -562,3 +562,15 @@ rc_print_sim_start() {
     esac
     echo "  Then run a program in it:  racecar cd && racecar sim demo.py"
 }
+
+# rc_strip_cr <file>: convert CRLF line endings to LF in place (what 'busybox dos2unix' did;
+# busybox is not installed on Ubuntu 24.04 WSL images). Keeps the file's inode and mode.
+rc_strip_cr() {
+    local f="$1" tmp
+    [ -f "$f" ] || return 0
+    grep -q "$(printf '\r')" "$f" || return 0
+    tmp="${f}.racecar-tmp.$$"
+    # tr (not sed '\r'): BSD sed on macOS has no \r escape.
+    tr -d '\r' < "$f" > "$tmp" && cat "$tmp" > "$f"
+    rm -f "$tmp"
+}

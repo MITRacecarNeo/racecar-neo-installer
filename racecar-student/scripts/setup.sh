@@ -358,7 +358,9 @@ if [ "$PLATFORM" == 'windows' ]; then
         exit 1
     fi
 
-    run_cmd busybox dos2unix "${SCRIPT_DIR}"/racecar_tool.sh
+    # LF line endings for the racecar tool. busybox is not in the Ubuntu 24.04 WSL image, and a
+    # missing busybox was logged as a command failure (post-check 9), so use sed.
+    rc_strip_cr "${SCRIPT_DIR}/racecar_tool.sh"
 
     log_silent "Writing .config file..."
 
@@ -449,7 +451,9 @@ elif [ "$PLATFORM" == 'linux' ]; then
         exit 1
     fi
 
-    run_cmd busybox dos2unix "${SCRIPT_DIR}"/racecar_tool.sh
+    # LF line endings for the racecar tool. busybox is not in the Ubuntu 24.04 WSL image, and a
+    # missing busybox was logged as a command failure (post-check 9), so use sed.
+    rc_strip_cr "${SCRIPT_DIR}/racecar_tool.sh"
 
     log_silent "Writing .config file..."
 
