@@ -82,3 +82,136 @@ test_mac_refuses_python_pkg_with_wrong_signature() {
     assert_contains "$SB/out" "not signed by the Python Software Foundation"
     assert_no_file "$SB/state/sudo_calls"
 }
+
+# RC27-83: the python.org package is accepted only when it is signed by the PSF (Apple team ID
+# BMM5U3QVKW) through Apple's Developer ID chain. pkgutil/spctl are stubs that print the given
+# output; the package "downloads" from the curl stub. A refusal shows pkgutil's own output.
+
+# _pkg_chain <leaf>: a pkgutil certificate chain (fingerprints are placeholders).
+_pkg_chain() {
+    printf '%s\n' '   Certificate Chain:' "    1. $1" '       Expires: 2026-05-01 00:00:00 +0000' \
+        '       SHA256 Fingerprint:' '           00 11 22 33 44 55 66 77 88 99 AA BB CC DD EE FF' \
+        '       ------------------------------------------------------------------------' \
+        '    2. Developer ID Certification Authority' '       Expires: 2027-02-01 22:12:15 +0000' \
+        '       SHA256 Fingerprint:' '           FF EE DD CC BB AA 99 88 77 66 55 44 33 22 11 00' \
+        '       ------------------------------------------------------------------------' \
+        '    3. Apple Root CA' '       Expires: 2035-02-09 21:40:36 +0000' \
+        '       SHA256 Fingerprint:' '           0F 1E 2D 3C 4B 5A 69 78 87 96 A5 B4 C3 D2 E1 F0'
+}
+
+PSF_CERT='Developer ID Installer: Python Software Foundation (BMM5U3QVKW)'
+
+# _fake_pkg_tools: pkgutil prints $SB/pkgutil.txt; spctl prints $SB/spctl.txt and exits with
+# $SB/spctl.rc (default: Gatekeeper rejects); sudo (make_stubs) records 'installer -pkg ...'.
+_fake_pkg_tools() {
+    _fake_mac_tools
+    printf '#!/bin/sh\nwhile [ $# -gt 0 ]; do [ "$1" = -o ] && echo pkg > "$2"; shift; done\nexit 0\n' > "$SB/bin/curl"
+    printf '#!/bin/sh\ncat "$SB/pkgutil.txt"\n' > "$SB/bin/pkgutil"
+    printf '#!/bin/sh\necho "spctl $*" >> "$SB/state/spctl_calls"\ncat "$SB/spctl.txt" >&2\nexit "$(cat "$SB/spctl.rc")"\n' > "$SB/bin/spctl"
+    chmod +x "$SB/bin/curl" "$SB/bin/pkgutil" "$SB/bin/spctl"
+    printf '%s: rejected\nsource=no usable signature\n' "$SB/pkg" > "$SB/spctl.txt"
+    echo 3 > "$SB/spctl.rc"
+}
+
+_run_pkg_provider() {
+    . "$SCRIPTS_SRC/installer_common.sh"
+    RACECAR_PYTHON_PROVIDER=pkg TMPDIR="$SB" rc_provision_python39_mac > "$SB/out" 2>&1
+    echo $? > "$SB/rc"
+    cat "$SB/out"
+}
+
+_assert_pkg_installed() {
+    assert_contains "$SB/state/sudo_calls" "installer -pkg"
+    assert_contains "$SB/out" "Package signature OK"
+    assert_not_contains "$SB/out" "not installing"
+}
+
+_assert_pkg_refused() { # <line of pkgutil output that must be shown, indented>
+    assert_eq "$(rc)" 1 "(must refuse)"
+    assert_contains "$SB/out" "not signed by the Python Software Foundation"
+    assert_no_file "$SB/state/sudo_calls"
+    assert_contains "$SB/out" "^ {4,}$1"
+}
+
+test_mac_pkg_valid_developer_id_signature_is_installed() {
+    _fake_pkg_tools
+    { printf '%s\n' 'Package "racecar-python-3.9.13-macos11.pkg":' \
+        '   Status: signed by a developer certificate issued by Apple for distribution' \
+        '   Notarization: trusted by the Apple notary service' \
+        '   Signed with a trusted timestamp on: 2022-05-17 20:43:08 +0000'
+      _pkg_chain "$PSF_CERT"; } > "$SB/pkgutil.txt"
+    _run_pkg_provider
+    _assert_pkg_installed
+}
+
+# Apple: a package with a trusted timestamp still installs after its certificate expires.
+test_mac_pkg_expired_but_timestamped_signature_is_installed() {
+    _fake_pkg_tools
+    { printf '%s\n' 'Package "racecar-python-3.9.13-macos11.pkg":' \
+        '   Status: signed by a certificate that has since expired' \
+        '   Signed with a trusted timestamp on: 2022-05-17 20:43:08 +0000'
+      _pkg_chain "$PSF_CERT"; } > "$SB/pkgutil.txt"
+    _run_pkg_provider
+    _assert_pkg_installed
+}
+
+test_mac_pkg_expired_signature_without_timestamp_is_refused() {
+    _fake_pkg_tools
+    { printf '%s\n' 'Package "racecar-python-3.9.13-macos11.pkg":' \
+        '   Status: signed by a certificate that has since expired'
+      _pkg_chain "$PSF_CERT"; } > "$SB/pkgutil.txt"
+    _run_pkg_provider
+    _assert_pkg_refused "Status: signed by a certificate that has since expired"
+}
+
+test_mac_pkg_unsigned_is_refused() {
+    _fake_pkg_tools
+    printf '%s\n' 'Package "racecar-python-3.9.13-macos11.pkg":' '   Status: no signature' > "$SB/pkgutil.txt"
+    _run_pkg_provider
+    _assert_pkg_refused "Status: no signature"
+    assert_contains "$SB/out" "^ {4,}.*: rejected"
+}
+
+# Same name, different Apple team: even if Gatekeeper accepts it, it is not the PSF.
+test_mac_pkg_other_team_is_refused() {
+    _fake_pkg_tools
+    { printf '%s\n' 'Package "racecar-python-3.9.13-macos11.pkg":' \
+        '   Status: signed by a developer certificate issued by Apple for distribution'
+      _pkg_chain 'Developer ID Installer: Python Software Foundation (ABCDE12345)'; } > "$SB/pkgutil.txt"
+    printf '%s: accepted\nsource=Notarized Developer ID\norigin=Developer ID Installer: Python Software Foundation (ABCDE12345)\n' "$SB/pkg" > "$SB/spctl.txt"
+    echo 0 > "$SB/spctl.rc"
+    _run_pkg_provider
+    _assert_pkg_refused "1\. Developer ID Installer: Python Software Foundation \(ABCDE12345\)"
+}
+
+# A self-made certificate with the PSF's exact name is not trusted by macOS.
+test_mac_pkg_self_signed_lookalike_is_refused() {
+    _fake_pkg_tools
+    printf '%s\n' 'Package "racecar-python-3.9.13-macos11.pkg":' '   Status: signed by untrusted certificate' \
+        '   Certificate Chain:' "    1. $PSF_CERT" '       Expires: 2030-01-01 00:00:00 +0000' > "$SB/pkgutil.txt"
+    _run_pkg_provider
+    _assert_pkg_refused "Status: signed by untrusted certificate"
+}
+
+# Gatekeeper accepting the package without a Developer ID origin (ad-hoc/unknown) is not enough.
+test_mac_pkg_refused_when_gatekeeper_names_no_developer_id_origin() {
+    _fake_pkg_tools
+    printf '%s\n' 'Package "racecar-python-3.9.13-macos11.pkg":' '   Status: no signature' > "$SB/pkgutil.txt"
+    printf '%s: accepted\nsource=Insufficient Context\n' "$SB/pkg" > "$SB/spctl.txt"
+    echo 0 > "$SB/spctl.rc"
+    _run_pkg_provider
+    _assert_pkg_refused "Status: no signature"
+}
+
+# If pkgutil's report cannot be read as a PSF Developer ID chain (format change, chain not
+# shown), Gatekeeper's own verdict decides: accepted, Developer ID source, PSF origin.
+test_mac_pkg_accepted_by_gatekeeper_when_pkgutil_shows_no_chain() {
+    _fake_pkg_tools
+    printf '%s\n' 'Package "racecar-python-3.9.13-macos11.pkg":' \
+        '   Status: signed by a certificate that has since expired' > "$SB/pkgutil.txt"
+    printf '%s: accepted\nsource=Notarized Developer ID\norigin=%s\n' "$SB/pkg" "$PSF_CERT" > "$SB/spctl.txt"
+    echo 0 > "$SB/spctl.rc"
+    _run_pkg_provider
+    _assert_pkg_installed
+    assert_contains "$SB/state/spctl_calls" "--assess --type install"
+}
