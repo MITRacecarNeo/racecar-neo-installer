@@ -15,7 +15,9 @@ _diag_stubs() {
 }
 
 _diagnose() {
-    ( cd / && timeout 60 python3 "$SCRIPTS_SRC/diagnose.py" ) >"$SB/out" 2>&1
+    # RACECAR_SIM_IP=127.0.0.1: diagnose.py's UDP probe stays on this machine's loopback and never
+    # reaches a RacecarSim on the Windows host (the gateway in WSL2 NAT).
+    ( cd / && RACECAR_SIM_IP=127.0.0.1 timeout 60 python3 "$SCRIPTS_SRC/diagnose.py" ) >"$SB/out" 2>&1
     cat "$SB/out"
 }
 
