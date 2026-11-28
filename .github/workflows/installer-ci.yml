@@ -96,7 +96,7 @@ jobs:
           echo "--- spctl --assess --type install -vv"
           rc=0; spctl --assess --type install -vv "$pkg" || rc=$?; echo "exit status $rc"
           echo "--- installer's verdict"
-          rc_check_psf_pkg "$pkg" && echo "accepted" || echo "refused"
+          rc_check_python_org_pkg "$pkg" && echo "accepted" || echo "refused"
           rm -f "$pkg"
       - name: setup.sh (2 = mac, 3 = prereq)
         run: |

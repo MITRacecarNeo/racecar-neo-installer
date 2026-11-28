@@ -517,17 +517,20 @@ rc_find_python39() {
     return 1
 }
 
-# python.org's macOS installers are signed with the PSF's Developer ID Installer certificate
-# (Apple team ID BMM5U3QVKW), issued by Apple's Developer ID Certification Authority.
+# python.org signs its macOS installers with its release manager's Developer ID Installer
+# certificate, issued by Apple's Developer ID Certification Authority. For 3.9.13 that is Ned Deily
+# (Apple team ID DJ3H93M7VJ), as macOS 15 reports it (pkgutil --check-signature and spctl, Nov 2026).
+# Later python.org releases are signed by the Python Software Foundation (BMM5U3QVKW), so the signer
+# is pinned together with the file.
 RC_PY39_PKG_URL="https://www.python.org/ftp/python/3.9.13/python-3.9.13-macos11.pkg"
-RC_PSF_INSTALLER_CERT="Developer ID Installer: Python Software Foundation (BMM5U3QVKW)"
+RC_PY39_PKG_CERT="Developer ID Installer: Ned Deily (DJ3H93M7VJ)"
 
-# _rc_pkgutil_trusts_psf <output of pkgutil --check-signature>: the chain is exactly
-# PSF Developer ID Installer -> Developer ID Certification Authority -> Apple Root CA, and the
-# status is either a valid Developer ID signature or a certificate that has expired since the
-# package was signed with a trusted timestamp. Apple: a package with a trusted timestamp still
-# installs after its certificate expires, because the certificate was valid when it was signed.
-_rc_pkgutil_trusts_psf() {
+# _rc_pkgutil_trusts_signer <output of pkgutil --check-signature>: the chain is exactly python.org's
+# Developer ID Installer -> Developer ID Certification Authority -> Apple Root CA, and the status is
+# either a valid Developer ID signature or a certificate that has expired since the package was
+# signed with a trusted timestamp. Apple: a package with a trusted timestamp still installs after
+# its certificate expires, because the certificate was valid when it was signed.
+_rc_pkgutil_trusts_signer() {
     local status chain
     status=$(printf '%s\n' "$1" | sed -n 's/^[[:space:]]*Status:[[:space:]]*//p' | sed 's/[[:space:]]*$//' | head -n1)
     case "$status" in
@@ -538,33 +541,33 @@ _rc_pkgutil_trusts_psf() {
     esac
     # Certificate names are the numbered lines ("    1. Developer ID Installer: ...").
     chain=$(printf '%s\n' "$1" | sed -n 's/^[[:space:]]*[0-9][0-9]*\.[[:space:]][[:space:]]*//p' | sed 's/[[:space:]]*$//')
-    [ "$chain" = "$(printf '%s\n' "$RC_PSF_INSTALLER_CERT" "Developer ID Certification Authority" "Apple Root CA")" ]
+    [ "$chain" = "$(printf '%s\n' "$RC_PY39_PKG_CERT" "Developer ID Certification Authority" "Apple Root CA")" ]
 }
 
-# _rc_spctl_trusts_psf <output of spctl --assess --type install -vv> <its exit status>:
-# Gatekeeper accepts the package as Developer ID software from the PSF.
-_rc_spctl_trusts_psf() {
+# _rc_spctl_trusts_signer <output of spctl --assess --type install -vv> <its exit status>:
+# Gatekeeper accepts the package as Developer ID software from python.org's signer.
+_rc_spctl_trusts_signer() {
     [ "$2" = 0 ] || return 1
     printf '%s\n' "$1" | grep -q ': accepted$' || return 1
     printf '%s\n' "$1" | grep -qE '^source=(Notarized )?Developer ID$' || return 1
-    printf '%s\n' "$1" | grep -qxF "origin=$RC_PSF_INSTALLER_CERT"
+    printf '%s\n' "$1" | grep -qxF "origin=$RC_PY39_PKG_CERT"
 }
 
-# rc_check_psf_pkg <pkg>: succeed only if the package is signed by the Python Software
-# Foundation through Apple's Developer ID chain (pkgutil), or Gatekeeper (spctl) accepts it with
-# the PSF as its origin. Unsigned, self-signed, development-signed and other teams' packages,
-# and expired signatures without a trusted timestamp, are refused, and pkgutil's and spctl's own
-# output is printed (indented) so the reason is visible. Messages go to stderr.
-rc_check_psf_pkg() {
+# rc_check_python_org_pkg <pkg>: succeed only if the package is signed by python.org's release
+# signer (RC_PY39_PKG_CERT) through Apple's Developer ID chain (pkgutil), or Gatekeeper (spctl)
+# accepts it with that signer as its origin. Unsigned, self-signed, development-signed and other
+# teams' packages, and expired signatures without a trusted timestamp, are refused, and pkgutil's
+# and spctl's own output is printed (indented) so the reason is visible. Messages go to stderr.
+rc_check_python_org_pkg() {
     local pkg="$1" pk sp sp_rc=0
     pk=$(pkgutil --check-signature "$pkg" 2>&1)
-    if _rc_pkgutil_trusts_psf "$pk"; then
-        echo "Package signature OK (pkgutil): $RC_PSF_INSTALLER_CERT, Apple Developer ID chain." >&2
+    if _rc_pkgutil_trusts_signer "$pk"; then
+        echo "Package signature OK (pkgutil): $RC_PY39_PKG_CERT, Apple Developer ID chain." >&2
         return 0
     fi
     sp=$(spctl --assess --type install -vv "$pkg" 2>&1) || sp_rc=$?
-    if _rc_spctl_trusts_psf "$sp" "$sp_rc"; then
-        echo "Package signature OK (Gatekeeper): $RC_PSF_INSTALLER_CERT." >&2
+    if _rc_spctl_trusts_signer "$sp" "$sp_rc"; then
+        echo "Package signature OK (Gatekeeper): $RC_PY39_PKG_CERT." >&2
         return 0
     fi
     {
@@ -620,8 +623,8 @@ rc_provision_python39_mac() {
     pkg="${TMPDIR:-/tmp}/racecar-python-3.9.13-macos11.pkg"
     echo "Downloading Python 3.9.13 from python.org..." >&2
     curl -fL --retry 3 -o "$pkg" "$RC_PY39_PKG_URL" >&2 || { rm -f "$pkg"; return 1; }
-    if ! rc_check_psf_pkg "$pkg"; then
-        echo "The downloaded package is not signed by the Python Software Foundation (Apple Developer ID, team BMM5U3QVKW); not installing it." >&2
+    if ! rc_check_python_org_pkg "$pkg"; then
+        echo "The downloaded package is not signed by python.org's release signer ($RC_PY39_PKG_CERT); not installing it." >&2
         rm -f "$pkg"
         return 1
     fi
