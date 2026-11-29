@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # installer_common.sh: helpers shared by setup.sh and update.sh.
 #
-# Sourced, never run. Must keep working in bash 3.2 (macOS) and bash 5 (Ubuntu 22.04/24.04).
+# Sourced, never run. Must keep working in bash 3.2 (macOS) and bash 5 (Ubuntu 22.04 and newer).
 # Functions only print and return a status; the calling script decides whether to stop.
 #
 # Test hooks (never needed by students): RACECAR_PROC_DIR replaces /proc.
@@ -283,9 +283,10 @@ rc_os_release_field() {
 }
 
 # rc_preflight_linux: Ubuntu 22.04+ (Python 3.9 comes from the deadsnakes PPA, which no longer
-# builds for 20.04). WSL1 is reported (not a stop: see rc_wsl1_message).
+# builds for 20.04, or from uv where apt cannot install it from the PPA: RC27-102).
+# WSL1 is reported (not a stop: see rc_wsl1_message).
 rc_preflight_linux() {
-    local id ver like codename pretty old=""
+    local id ver like codename pretty old="" py
     case "$(rc_wsl_version)" in
         1) rc_wsl1_message ;;
         2) echo "[OK] Windows Subsystem for Linux: WSL 2 (required for Windows)" ;;
@@ -305,14 +306,38 @@ rc_preflight_linux() {
                 esac
                 ;;
             *)
-                _rc_yellow "[WARN] ${pretty:-This Linux} is not Ubuntu. setup.sh uses apt and the deadsnakes PPA (Ubuntu only) and may fail; Ubuntu 22.04 or 24.04 is supported."
+                _rc_yellow "[WARN] ${pretty:-This Linux} is not Ubuntu. setup.sh uses apt and the deadsnakes PPA (Ubuntu only) and may fail; Ubuntu 22.04 or newer is supported."
                 return 0
                 ;;
         esac
     fi
     if [ -z "$old" ]; then
         echo "[OK] ${pretty:-Ubuntu ${ver}}"
-        return 0
+        # Where apt can install python3.9 from the deadsnakes PPA (Ubuntu 22.04, 24.04) nothing
+        # more is printed. Otherwise say where Python 3.9 will come from, or stop now, before
+        # anything is downloaded, if it cannot come from anywhere (RC27-102).
+        [ "$(rc_python39_source)" = uv ] || return 0
+        if py=$(rc_find_python39); then
+            echo "[OK] Python 3.9: apt cannot install python3.9 from the deadsnakes PPA on this system;"
+            echo "     setup will use the Python 3.9 already installed: ${py}"
+            return 0
+        fi
+        if [ -n "$(_rc_uv_path)" ] || _rc_url_ok "$RC_UV_INSTALL_URL"; then
+            echo "[OK] Python 3.9: apt cannot install python3.9 from the deadsnakes PPA on this system;"
+            echo "     setup will install Python 3.9 with uv into your home folder (~/.local), as on macOS."
+            return 0
+        fi
+        _rc_red "[STOP] Python 3.9 cannot be installed on ${pretty:-Ubuntu ${ver}}."
+        echo "       apt cannot install python3.9 from the deadsnakes PPA on this system, and uv (the"
+        echo "       other way setup.sh installs Python 3.9) cannot be downloaded from"
+        echo "       ${RC_UV_INSTALL_URL}"
+        echo "       Alternatives:"
+        echo "         - Check the internet connection (or proxy settings), then run setup.sh again."
+        echo "         - Windows: install Ubuntu 22.04 for WSL (PowerShell: wsl --install -d Ubuntu-22.04)"
+        echo "           and run setup.sh there."
+        echo "         - Ask course staff about the modern-python version of this installer, which"
+        echo "           installs a newer Python with uv."
+        return 1
     fi
     if command -v python3.9 >/dev/null 2>&1; then
         _rc_yellow "[WARN] ${old} is older than Ubuntu 22.04, which RACECAR Neo supports. python3.9 is already installed, so setup will try to continue."
@@ -324,7 +349,7 @@ rc_preflight_linux() {
     echo "       Alternatives:"
     echo "         - Windows: install Ubuntu 22.04 for WSL (PowerShell: wsl --install -d Ubuntu-22.04)"
     echo "           and run setup.sh there."
-    echo "         - Ubuntu: upgrade to 22.04 or 24.04 (sudo do-release-upgrade), or use a computer"
+    echo "         - Ubuntu: upgrade to 22.04 or newer (sudo do-release-upgrade), or use a computer"
     echo "           that has it."
     echo "         - Ask course staff if neither is possible."
     return 1
@@ -346,7 +371,7 @@ rc_preflight_macos() {
     echo "       RacecarSim v2.9.1 and later need macOS 12 (Monterey) or newer, and the 2026-27"
     echo "       autograders only accept RacecarSim v2.9.4 or later."
     echo "       Alternatives: update macOS (Apple menu > System Settings > Software Update) if your"
-    echo "       Mac supports macOS 12+, or use a Windows 10/11 (WSL 2) or Ubuntu 22.04/24.04"
+    echo "       Mac supports macOS 12+, or use a Windows 10/11 (WSL 2) or Ubuntu 22.04 or newer"
     echo "       computer (a school or library computer works), and contact course staff now,"
     echo "       before the lab deadlines."
     return 1
@@ -587,10 +612,34 @@ _rc_uv_path() {
     fi
 }
 
+# Astral's uv installer. Test hook: RACECAR_UV_INSTALL_URL.
+RC_UV_INSTALL_URL="${RACECAR_UV_INSTALL_URL:-https://astral.sh/uv/install.sh}"
+
+# rc_python39_uv: print the path of a Python 3.9 installed with uv into the home folder
+# (~/.local/share/uv/python; no sudo, no Homebrew, no deadsnakes PPA). uv itself is installed into
+# ~/.local/bin by its official installer when it is missing. Used on macOS (RC27-02) and on Ubuntu
+# where apt cannot install python3.9 (RC27-102). Progress goes to stderr; only the path to stdout.
+rc_python39_uv() {
+    local uv py
+    uv=$(_rc_uv_path)
+    if [ -z "$uv" ]; then
+        echo "Installing uv (Astral's Python installer) into ~/.local/bin..." >&2
+        curl -LsSf "$RC_UV_INSTALL_URL" \
+            | env UV_INSTALL_DIR="$HOME/.local/bin" UV_NO_MODIFY_PATH=1 INSTALLER_NO_MODIFY_PATH=1 sh >&2
+        uv=$(_rc_uv_path)
+    fi
+    [ -n "$uv" ] || return 1
+    echo "Installing Python 3.9 with uv..." >&2
+    "$uv" python install 3.9 >&2 || return 1
+    py=$("$uv" python find 3.9 2>/dev/null)
+    _rc_is_python39 "$py" || return 1
+    printf '%s\n' "$py"
+}
+
 # rc_provision_python39_mac: print the path of a Python 3.9 interpreter, installing one if
 # needed. Progress goes to stderr; only the path goes to stdout.
 rc_provision_python39_mac() {
-    local provider="${RACECAR_PYTHON_PROVIDER:-auto}" py uv pkg
+    local provider="${RACECAR_PYTHON_PROVIDER:-auto}" py pkg
     if [ "$provider" = auto ] && py=$(rc_find_python39); then
         echo "Using the Python 3.9 already on this Mac: $py" >&2
         printf '%s\n' "$py"
@@ -598,22 +647,9 @@ rc_provision_python39_mac() {
     fi
 
     if [ "$provider" = auto ] || [ "$provider" = uv ]; then
-        uv=$(_rc_uv_path)
-        if [ -z "$uv" ]; then
-            echo "Installing uv (Astral's Python installer) into ~/.local/bin..." >&2
-            curl -LsSf https://astral.sh/uv/install.sh \
-                | env UV_INSTALL_DIR="$HOME/.local/bin" UV_NO_MODIFY_PATH=1 INSTALLER_NO_MODIFY_PATH=1 sh >&2
-            uv=$(_rc_uv_path)
-        fi
-        if [ -n "$uv" ]; then
-            echo "Installing Python 3.9 with uv..." >&2
-            if "$uv" python install 3.9 >&2; then
-                py=$("$uv" python find 3.9 2>/dev/null)
-                if _rc_is_python39 "$py"; then
-                    printf '%s\n' "$py"
-                    return 0
-                fi
-            fi
+        if py=$(rc_python39_uv); then
+            printf '%s\n' "$py"
+            return 0
         fi
         [ "$provider" = uv ] && { echo "uv could not provide Python 3.9." >&2; return 1; }
         echo "uv could not provide Python 3.9; trying the python.org installer instead." >&2
@@ -634,6 +670,97 @@ rc_provision_python39_mac() {
     py=/Library/Frameworks/Python.framework/Versions/3.9/bin/python3.9
     _rc_is_python39 "$py" || return 1
     printf '%s\n' "$py"
+}
+
+# ----------------------------------------------------------------------------
+# Python 3.9 on Ubuntu and WSL (RC27-102). setup.sh installs python3.9 from the deadsnakes PPA,
+# which works on Ubuntu 22.04 and 24.04. On Ubuntu 26.04 on amd64, apt reads the PPA's amd64v3
+# index, which has no python3.9 (only the amd64 index has it), and stops with "Package 'python3.9'
+# has no installation candidate"; a release the PPA does not build for has no Release file at all.
+# Where apt cannot install python3.9 from the PPA, setup.sh does not add the PPA and installs
+# Python 3.9 with uv into the home folder instead, as on macOS.
+# RACECAR_PYTHON_PROVIDER=apt|uv forces the choice (staff / CI). Test hook: RACECAR_DEADSNAKES_URL.
+# ----------------------------------------------------------------------------
+RC_DEADSNAKES_URL="${RACECAR_DEADSNAKES_URL:-https://ppa.launchpadcontent.net/deadsnakes/ppa/ubuntu}"
+
+# _rc_apt_has_python39 [apt options...]: true when apt has a candidate for both python3.9 and
+# python3.9-venv.
+_rc_apt_has_python39() {
+    local n
+    n=$(apt-cache "$@" policy python3.9 python3.9-venv 2>/dev/null \
+        | sed -n 's/^[[:space:]]*Candidate:[[:space:]]*//p' | grep -cv '^(none)')
+    [ "$n" = 2 ]
+}
+
+# rc_python39_source: where setup.sh gets Python 3.9 on Ubuntu. Prints
+#   apt      apt can install python3.9 from the deadsnakes PPA (Ubuntu 22.04, 24.04);
+#   uv       apt cannot install it from the PPA on this system;
+#   unknown  the PPA could not be reached (setup.sh tries the PPA, then uv).
+# Changes nothing and needs no sudo: the PPA is read into a temporary apt state with this system's
+# own apt and apt settings (architecture and its variants), and nothing is installed from it.
+rc_python39_source() {
+    local codename tmp out f src=unknown
+    case "${RACECAR_PYTHON_PROVIDER:-}" in
+        apt|uv) echo "$RACECAR_PYTHON_PROVIDER"; return 0 ;;
+    esac
+    command -v apt-get >/dev/null 2>&1 || { echo unknown; return 0; }
+    if _rc_apt_has_python39; then
+        echo apt                                    # installable already (e.g. the PPA was added)
+        return 0
+    fi
+    codename=$(rc_os_release_field UBUNTU_CODENAME)
+    [ -n "$codename" ] || codename=$(rc_os_release_field VERSION_CODENAME)
+    [ -n "$codename" ] || { echo unknown; return 0; }
+    tmp=$(mktemp -d "${TMPDIR:-/tmp}/racecar-apt.XXXXXX") || { echo unknown; return 0; }
+    mkdir -p "$tmp/lists/partial" "$tmp/cache/archives/partial" "$tmp/parts"
+    # [trusted=yes]: only the package lists are read; nothing is ever installed from this state.
+    printf 'deb [trusted=yes] %s %s main\n' "$RC_DEADSNAKES_URL" "$codename" > "$tmp/sources.list"
+    cat > "$tmp/apt.conf" <<EOF
+Dir::Etc::sourcelist "$tmp/sources.list";
+Dir::Etc::sourceparts "$tmp/parts";
+Dir::State::Lists "$tmp/lists";
+Dir::Cache "$tmp/cache";
+Debug::NoLocking "true";
+Acquire::Languages "none";
+#clear APT::Update::Pre-Invoke;
+#clear APT::Update::Post-Invoke;
+#clear APT::Update::Post-Invoke-Success;
+EOF
+    out=$(apt-get -c "$tmp/apt.conf" -q update 2>&1)
+    if _rc_apt_has_python39 -c "$tmp/apt.conf"; then
+        src=apt
+    else
+        for f in "$tmp"/lists/*_Packages*; do
+            [ -e "$f" ] && src=uv                   # the PPA was read: no python3.9 for this system
+            break
+        done
+        # No index at all for this release or architecture.
+        printf '%s\n' "$out" | grep -q ' 404 ' && src=uv
+    fi
+    rm -rf "$tmp"
+    echo "$src"
+}
+
+# _rc_url_ok <url>: true when the URL answers (curl, else python3). True when neither exists:
+# setup.sh installs curl before it needs the network.
+_rc_url_ok() {
+    if command -v curl >/dev/null 2>&1; then
+        curl -fsSL --max-time 20 -o /dev/null "$1" 2>/dev/null
+    elif command -v python3 >/dev/null 2>&1; then
+        python3 -c 'import sys, urllib.request; urllib.request.urlopen(sys.argv[1], timeout=20).read(1)' "$1" >/dev/null 2>&1
+    fi
+}
+
+# rc_provision_python39_ubuntu: print the path of a Python 3.9 for racecar-venv when apt cannot
+# install python3.9: one already installed, else one from uv. Progress goes to stderr.
+rc_provision_python39_ubuntu() {
+    local py
+    if py=$(rc_find_python39); then
+        echo "Using the Python 3.9 already installed: $py" >&2
+        printf '%s\n' "$py"
+        return 0
+    fi
+    rc_python39_uv
 }
 
 # ----------------------------------------------------------------------------

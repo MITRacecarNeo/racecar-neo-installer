@@ -4,16 +4,16 @@ Instructions for RACECAR Neo installation found [here](https://docs.google.com/d
 
 Template repository for native RACECAR installation (Entry Point)
 
-For Windows 10/11 (through WSL 2), macOS 12 (Monterey) or newer, and Linux (Ubuntu 22.04 or 24.04)
+For Windows 10/11 (through WSL 2), macOS 12 (Monterey) or newer, and Linux (Ubuntu 22.04 or newer)
 
 ## Prerequisites
 
-- **Windows:** WSL2 with an Ubuntu distribution. Run every command below in the **WSL (Ubuntu) terminal**, not PowerShell or Command Prompt.
+- **Windows:** WSL2 with an Ubuntu distribution, 22.04 or newer (the course uses Ubuntu 22.04: `wsl --install -d Ubuntu-22.04`; a plain `wsl --install` now installs Ubuntu 26.04, which also works, see Linux). Run every command below in the **WSL (Ubuntu) terminal**, not PowerShell or Command Prompt.
 - **macOS:** macOS 12 or newer and an administrator account (setup installs Homebrew and the Xcode Command Line Tools if they are missing). Homebrew no longer provides Python 3.9 (`python@3.9` was disabled on 2026-10-15), so setup uses a `python3.9` you already have, or installs one with [uv](https://docs.astral.sh/uv/) into your home folder, or (if that fails) the python.org 3.9.13 universal2 installer.
-- **Linux:** Ubuntu with `sudo` access (setup installs Python 3.9 from the deadsnakes PPA).
+- **Linux:** Ubuntu 22.04 or newer with `sudo` access. Setup installs Python 3.9 from the deadsnakes PPA (Ubuntu 22.04 and 24.04). Where apt cannot install Python 3.9 from that PPA (for example Ubuntu 26.04 on most 64-bit PCs: its apt reads the PPA's `amd64v3` package list, which has no Python 3.9), setup does not add the PPA and installs Python 3.9 with [uv](https://docs.astral.sh/uv/) into your home folder instead, as on macOS. `setup.sh --check` tells you when it will use uv.
 - `git`, to clone this repository.
 
-`bash racecar-neo-installer/racecar-student/scripts/setup.sh --check` checks these requirements (operating system version, WSL version, free disk space) without installing anything. `setup.sh` runs the same checks first and stops, with alternatives, on Ubuntu older than 22.04 (Python 3.9 is no longer available there) and macOS older than 12 (RacecarSim v2.9.1+ needs macOS 12; the 2026-27 autograders need RacecarSim v2.9.4+).
+`bash racecar-neo-installer/racecar-student/scripts/setup.sh --check` checks these requirements (operating system version, WSL version, free disk space) without installing anything. `setup.sh` runs the same checks first and stops, with alternatives, on Ubuntu older than 22.04 (Python 3.9 is no longer available there), on Ubuntu where neither the deadsnakes PPA nor uv can provide Python 3.9 (for example no internet access to astral.sh), and macOS older than 12 (RacecarSim v2.9.1+ needs macOS 12; the 2026-27 autograders need RacecarSim v2.9.4+).
 
 You do **not** need to install Python yourself. `setup.sh` installs Python 3.9 and creates a dedicated virtual environment (`racecar-venv`) with all of the RACECAR Python dependencies from `racecar-student/scripts/requirements.txt`.
 

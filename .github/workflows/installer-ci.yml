@@ -1,9 +1,9 @@
 name: installer-ci
 
 # ShellCheck, the hermetic installer tests, a real non-interactive Linux setup + upgrade on
-# Ubuntu 22.04 and 24.04, and the macOS Python 3.9 provisioning + setup path on macOS 15 (Apple
-# silicon and Intel; Homebrew's python@3.9 is disabled since 2026-10-15). Nothing here pushes or
-# publishes.
+# Ubuntu 22.04, 24.04 and 26.04 (on 26.04 Python 3.9 comes from uv: RC27-102), and the macOS
+# Python 3.9 provisioning + setup path on macOS 15 (Apple silicon and Intel; Homebrew's python@3.9
+# is disabled since 2026-10-15). Nothing here pushes or publishes.
 
 on:
   push:
@@ -38,7 +38,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, ubuntu-24.04]
+        os: [ubuntu-22.04, ubuntu-24.04, ubuntu-26.04]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5

@@ -105,6 +105,41 @@ if [ "$PREFLIGHT_RC" -ne 0 ]; then
     exit 1
 fi
 
+# Python 3.9 and system packages on Ubuntu / WSL (RC27-102). Where apt can install python3.9 from
+# the deadsnakes PPA (Ubuntu 22.04, 24.04) this runs exactly the apt commands setup.sh always ran.
+# Where it cannot (rc_python39_source: e.g. Ubuntu 26.04 on amd64), the PPA is not added and
+# Python 3.9 comes from uv, in the home folder, as on macOS. If apt fails anyway, uv is tried too.
+# Sets PYTHON39 (the interpreter for racecar-venv); returns 1 when there is none.
+ubuntu_python39() {
+    PYTHON39=python3.9
+    if [ "$(rc_python39_source)" != uv ]; then
+        # Single post-PPA apt call — triggers/ldconfig run once instead of three times.
+        run_pipe "yes | sudo add-apt-repository ppa:deadsnakes/ppa"
+        run_pipe "yes | sudo apt update"
+        run_pipe "yes | sudo apt install -y python3.9 python3.9-venv ffmpeg libsm6 libxext6"
+        command -v python3.9 &> /dev/null && return 0
+        log "apt could not install Python 3.9 from the deadsnakes PPA; trying uv instead."
+    else
+        log "apt cannot install Python 3.9 from the deadsnakes PPA on this system; using uv instead."
+    fi
+    run_pipe "yes | sudo apt install -y ffmpeg libsm6 libxext6 curl"
+    log "Finding or installing Python 3.9..."
+    PYTHON39=$(rc_provision_python39_ubuntu 2> >(tee -a "$LOG_FILE" >&2))
+    [ -n "$PYTHON39" ] || return 1
+    log "Using Python 3.9: ${PYTHON39}"
+}
+
+# Shown when ubuntu_python39 finds no Python 3.9.
+ubuntu_python39_failed() {
+    log ""
+    echo -e "\e[1;31m[ERROR] Python 3.9 installation failed. Cannot continue setup.\e[0m"
+    log "Neither the deadsnakes PPA (apt) nor uv could provide Python 3.9; see the messages above."
+    log "Windows: install Ubuntu 22.04 for WSL (PowerShell: wsl --install -d Ubuntu-22.04) and run"
+    log "setup.sh there, or ask course staff about the modern-python version of this installer."
+    log_silent "========== SETUP LOG END (ABORTED) =========="
+    exit 1
+}
+
 # Check if setup has already been run
 ALREADY_INSTALLED=false
 if [ -f "${SCRIPT_DIR}/.local_bashrc.sh" ] || [ -d "${NEO_DIR}/racecar-venv" ] || [ -d "${NEO_DIR}/RacecarNeo-Simulator" ]; then
@@ -318,23 +353,12 @@ if [ "$PLATFORM" == 'windows' ]; then
     run_pipe "yes | sudo apt update"
     run_pipe "yes | sudo apt install -y python-is-python3 python3-pip"
 
-    # Single post-PPA apt call — triggers/ldconfig run once instead of three times.
-    run_pipe "yes | sudo add-apt-repository ppa:deadsnakes/ppa"
-    run_pipe "yes | sudo apt update"
-    run_pipe "yes | sudo apt install -y python3.9 python3.9-venv ffmpeg libsm6 libxext6"
-
-    if ! command -v python3.9 &> /dev/null; then
-        log ""
-        echo -e "\e[1;31m[ERROR] Python 3.9 installation failed. Cannot continue setup.\e[0m"
-        log "Check that your Ubuntu version is supported by the deadsnakes PPA."
-        log "See https://launchpad.net/~deadsnakes/+archive/ubuntu/ppa for supported versions."
-        log_silent "========== SETUP LOG END (ABORTED) =========="
-        exit 1
-    fi
+    # Python 3.9: the deadsnakes PPA, or uv where apt cannot install it (RC27-102).
+    ubuntu_python39 || ubuntu_python39_failed
 
     cd "$SCRIPT_DIR"/../.. || exit 1
     log "Creating Python 3.9 virtual environment..."
-    run_cmd python3.9 -m venv racecar-venv
+    run_cmd "$PYTHON39" -m venv racecar-venv
 
     # Activate venv, upgrade pip, and install requirements
     if [ -f "${NEO_DIR}/racecar-venv/bin/activate" ]; then
@@ -411,23 +435,12 @@ elif [ "$PLATFORM" == 'linux' ]; then
     run_pipe "yes | sudo apt update"
     run_pipe "yes | sudo apt install -y python-is-python3 python3-pip"
 
-    # Single post-PPA apt call — triggers/ldconfig run once instead of three times.
-    run_pipe "yes | sudo add-apt-repository ppa:deadsnakes/ppa"
-    run_pipe "yes | sudo apt update"
-    run_pipe "yes | sudo apt install -y python3.9 python3.9-venv ffmpeg libsm6 libxext6"
-
-    if ! command -v python3.9 &> /dev/null; then
-        log ""
-        echo -e "\e[1;31m[ERROR] Python 3.9 installation failed. Cannot continue setup.\e[0m"
-        log "Check that your Ubuntu version is supported by the deadsnakes PPA."
-        log "See https://launchpad.net/~deadsnakes/+archive/ubuntu/ppa for supported versions."
-        log_silent "========== SETUP LOG END (ABORTED) =========="
-        exit 1
-    fi
+    # Python 3.9: the deadsnakes PPA, or uv where apt cannot install it (RC27-102).
+    ubuntu_python39 || ubuntu_python39_failed
 
     cd "$SCRIPT_DIR"/../.. || exit 1
     log "Creating Python 3.9 virtual environment..."
-    run_cmd python3.9 -m venv racecar-venv
+    run_cmd "$PYTHON39" -m venv racecar-venv
 
     # Activate venv, upgrade pip, and install requirements
     if [ -f "${NEO_DIR}/racecar-venv/bin/activate" ]; then

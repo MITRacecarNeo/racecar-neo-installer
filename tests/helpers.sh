@@ -136,6 +136,37 @@ make_stubs() {
     printf '%s\n' '#!/bin/sh' 'echo "sudo $*" >> "$SB/state/sudo_calls"' 'exit 1' > "$SB/bin/sudo"
     printf '%s\n' '#!/bin/sh' 'echo "cmd.exe $*" >> "$SB/state/cmd_calls"' 'exit 1' > "$SB/bin/cmd.exe"
     chmod +x "$SB/bin/"*
+    fake_apt none 3.9.25-1+fake1 ok      # as on Ubuntu 22.04/24.04: the PPA has python3.9
+}
+
+# fake_apt <system> <ppa> <update>: stub apt-get/apt-cache (the machine's apt is never used).
+#   <system>: python3.9's apt candidate now (a version, or none)
+#   <ppa>:    its candidate once the deadsnakes PPA is read (apt-cache -c <temporary config>)
+#   <update>: what 'apt-get update' of the PPA does: ok | noindex (404) | offline
+# apt-get records its arguments in $SB/state/apt_calls.
+fake_apt() {
+    printf '%s\n' "$1" > "$SB/state/apt_system"
+    printf '%s\n' "$2" > "$SB/state/apt_ppa"
+    printf '%s\n' "$3" > "$SB/state/apt_update"
+    printf '%s\n' '#!/bin/sh' \
+        'which=system; [ "$1" = -c ] && which=ppa' \
+        'v=$(cat "$SB/state/apt_$which"); [ "$v" = none ] && v="(none)"' \
+        'for a in "$@"; do case "$a" in python3.9*) printf "%s:\n  Installed: (none)\n  Candidate: %s\n" "$a" "$v" ;; esac; done' \
+        > "$SB/bin/apt-cache"
+    printf '%s\n' '#!/bin/sh' 'echo "apt-get $*" >> "$SB/state/apt_calls"' \
+        'case "$*" in *update*) ;; *) exit 0 ;; esac' \
+        'u="https://ppa.launchpadcontent.net/deadsnakes/ppa/ubuntu"' \
+        'case "$(cat "$SB/state/apt_update")" in' \
+        '  ok) echo "Get:1 $u fake InRelease [18.3 kB]"' \
+        '      l=$(sed -n "s/^Dir::State::Lists \"\(.*\)\";\$/\1/p" "$2" 2>/dev/null)' \
+        '      [ -n "$l" ] && : > "$l/ppa.launchpadcontent.net_deadsnakes_ppa_ubuntu_dists_fake_main_binary-amd64_Packages" ;;' \
+        '  noindex) echo "Err:4 $u fake/main amd64 Packages"; echo "  404  Not Found [IP: 192.0.2.1 443]"' \
+        '           echo "E: Failed to fetch $u/dists/fake/main/binary-amd64/Packages  404  Not Found"; exit 100 ;;' \
+        '  offline) echo "Err:1 $u fake InRelease"; echo "  Temporary failure resolving '"'"'ppa.launchpadcontent.net'"'"'"' \
+        '           echo "W: Failed to fetch $u/dists/fake/InRelease  Temporary failure resolving"' \
+        '           echo "W: Some index files failed to download. They have been ignored, or old ones used instead." ;;' \
+        'esac' 'exit 0' > "$SB/bin/apt-get"
+    chmod +x "$SB/bin/apt-cache" "$SB/bin/apt-get"
 }
 
 # make_install [legacy]: an existing student install with sim v2.9.0, library protocol 1,
