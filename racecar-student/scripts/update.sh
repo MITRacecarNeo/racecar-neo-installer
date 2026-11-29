@@ -478,6 +478,12 @@ check_fail() {
     FAIL=$((FAIL + 1))
 }
 
+# Non-fatal: reported, but not counted as a failed check.
+check_warn() {
+    printf '  \033[33m[WARN]\033[0m %s\n' "$1"
+    log_silent "[WARN] $1"
+}
+
 check_scripts() {
     if [ -f "${SCRIPT_DIR}/sim_relay/relay_wsl.py" ] && [ -f "${SCRIPT_DIR}/sim_relay/relay_win.ps1" ]; then
         check_pass "Simulator relay files present"
@@ -536,6 +542,14 @@ check_library() {
         check_pass "All Python dependencies installed"
     else
         check_fail "Missing Python packages:${dep_missing}"
+    fi
+
+    # tkinter: installs made before RC27-104 have no python3.9-tk (utility/hsv-p_tuner.py needs it).
+    local tk_hint
+    if tk_hint=$(rc_tkinter_hint "$py"); then
+        check_pass "tkinter available (utility/hsv-p_tuner.py)"
+    else
+        check_warn "tkinter is missing, so utility/hsv-p_tuner.py cannot open: ${tk_hint}"
     fi
 }
 

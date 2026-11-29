@@ -751,6 +751,22 @@ _rc_url_ok() {
     fi
 }
 
+# rc_tkinter_hint <python>: silent success when <python> can import tkinter (RC27-104). Otherwise
+# prints how to add it and returns 1. Ubuntu's deadsnakes Pythons get it from python3.X-tk; uv's
+# (python-build-standalone) and python.org's macOS Pythons include it.
+rc_tkinter_hint() {
+    local py="$1" base ver
+    (cd / && "$py" -c 'import tkinter') >/dev/null 2>&1 && return 0
+    base=$("$py" -c 'import sys; print(sys.base_prefix)' 2>/dev/null)
+    ver=$("$py" -c 'import sys; print("%d.%d" % sys.version_info[:2])' 2>/dev/null)
+    if [ "$(uname -s 2>/dev/null)" = Linux ] && [ "$base" = /usr ]; then
+        echo "install it with: sudo apt install python${ver:-3.9}-tk"
+    else
+        echo "the Python ${ver} in ${base:-racecar-venv} has no tkinter"
+    fi
+    return 1
+}
+
 # rc_provision_python39_ubuntu: print the path of a Python 3.9 for racecar-venv when apt cannot
 # install python3.9: one already installed, else one from uv. Progress goes to stderr.
 rc_provision_python39_ubuntu() {

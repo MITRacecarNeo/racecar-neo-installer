@@ -112,7 +112,8 @@ test_python39_source_reads_the_ppa_without_changing_anything() {
     [ -z "$(ls -A "$TMPDIR")" ] || fail "temporary apt state left behind: $(ls -A "$TMPDIR")"
 }
 
-# Ubuntu 22.04 and 24.04: exactly the apt commands setup.sh ran before RC27-102, and no uv.
+# Ubuntu 22.04 and 24.04: the apt commands setup.sh ran before RC27-102 (plus python3.9-tk, RC27-104),
+# and no uv.
 _keeps_the_deadsnakes_ppa() { # VERSION_ID UBUNTU_CODENAME
     make_fresh_installer
     fake_os_release ubuntu "$1" "$2"             # default fake_apt: the PPA has python3.9
@@ -123,7 +124,7 @@ _keeps_the_deadsnakes_ppa() { # VERSION_ID UBUNTU_CODENAME
     assert_contains "$SB/out" "All [0-9]+ checks passed"
     assert_eq "$(cat "$SB/state/sudo_calls")" "$(printf '%s\n' 'sudo apt update' \
         'sudo apt install -y python-is-python3 python3-pip' 'sudo add-apt-repository ppa:deadsnakes/ppa' \
-        'sudo apt update' 'sudo apt install -y python3.9 python3.9-venv ffmpeg libsm6 libxext6')"
+        'sudo apt update' 'sudo apt install -y python3.9 python3.9-venv python3.9-tk ffmpeg libsm6 libxext6')"
     assert_no_file "$SB/state/uv_calls"
     assert_not_contains "$SB/out" "with uv"
     _venv_is_python39_with_library

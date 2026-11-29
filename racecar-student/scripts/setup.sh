@@ -106,7 +106,8 @@ if [ "$PREFLIGHT_RC" -ne 0 ]; then
 fi
 
 # Python 3.9 and system packages on Ubuntu / WSL (RC27-102). Where apt can install python3.9 from
-# the deadsnakes PPA (Ubuntu 22.04, 24.04) this runs exactly the apt commands setup.sh always ran.
+# the deadsnakes PPA (Ubuntu 22.04, 24.04) this runs the apt commands setup.sh always ran, plus
+# python3.9-tk for tkinter (RC27-104; uv's Python 3.9 already includes tkinter).
 # Where it cannot (rc_python39_source: e.g. Ubuntu 26.04 on amd64), the PPA is not added and
 # Python 3.9 comes from uv, in the home folder, as on macOS. If apt fails anyway, uv is tried too.
 # Sets PYTHON39 (the interpreter for racecar-venv); returns 1 when there is none.
@@ -116,7 +117,7 @@ ubuntu_python39() {
         # Single post-PPA apt call — triggers/ldconfig run once instead of three times.
         run_pipe "yes | sudo add-apt-repository ppa:deadsnakes/ppa"
         run_pipe "yes | sudo apt update"
-        run_pipe "yes | sudo apt install -y python3.9 python3.9-venv ffmpeg libsm6 libxext6"
+        run_pipe "yes | sudo apt install -y python3.9 python3.9-venv python3.9-tk ffmpeg libsm6 libxext6"
         command -v python3.9 &> /dev/null && return 0
         log "apt could not install Python 3.9 from the deadsnakes PPA; trying uv instead."
     else
@@ -772,6 +773,13 @@ if [ -f "${NEO_DIR}/racecar-venv/bin/activate" ]; then
         check_pass "All Python dependencies installed"
     else
         check_fail "Missing Python packages:${DEP_MISSING}"
+    fi
+    # tkinter (standard library, but a separate apt package): utility/hsv-p_tuner.py needs it
+    # (RC27-104). A warning, not a failed check: everything else works without it.
+    if TK_HINT=$(rc_tkinter_hint "${NEO_DIR}/racecar-venv/bin/python3"); then
+        check_pass "tkinter available (utility/hsv-p_tuner.py)"
+    else
+        check_warn "tkinter is missing, so utility/hsv-p_tuner.py cannot open: ${TK_HINT}"
     fi
 else
     check_fail "Cannot verify dependencies — virtual environment not found"
