@@ -11,10 +11,19 @@ always. This relay avoids that network entirely:
 Python must target 127.0.0.1 (RACECAR_SIM_IP=127.0.0.1, which racecar_core_sim already reads).
 The protocol is passed through untouched; every datagram arrives whole.
 
-Usage: python3 relay_wsl.py <path to relay_win.ps1 as a Windows path>
+Usage: python3 relay_wsl.py [path to relay_win.ps1]
+       python3 relay_wsl.py --check     (start the Windows half with stdin closed; exit 0 if it
+                                         starts and stops cleanly within 30 s)
 Prints "relay ready" once the sim ports are bound. Exits when the Windows half exits, and
 closes the Windows half when it exits itself. Stops on SIGTERM or SIGHUP; ignores SIGINT.
+
+The Windows half is passed to powershell.exe as -EncodedCommand, read from relay_win.ps1 next
+to this file. Running it with -File from the installer folder does not work when the installer
+is in the WSL home: PowerShell started through WSL interop hangs loading a script from the
+wsl.localhost UNC share, so the relay never forwarded anything. The optional path argument is
+accepted (and ignored) for racecar_tool.sh versions that pass it.
 """
+import base64
 import os
 import select
 import signal
@@ -58,13 +67,42 @@ def bind_sim_ports() -> dict:
     return sockets
 
 
-def main(ps1_windows_path: str) -> None:
+WIN_HALF = os.path.join(os.path.dirname(os.path.abspath(__file__)), "relay_win.ps1")
+
+
+def windows_half_command() -> list:
+    """powershell.exe command line running relay_win.ps1 without a script file on Windows."""
+    with open(WIN_HALF, encoding="utf-8") as f:
+        script = f.read()
+    encoded = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
+    return ["powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive",
+            "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded]
+
+
+def check() -> int:
+    """Start the Windows half with stdin closed: a healthy one compiles, sees EOF and exits 0."""
+    try:
+        result = subprocess.run(windows_half_command(), stdin=subprocess.DEVNULL,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=30)
+    except OSError as e:
+        print(f"relay check: cannot run powershell.exe ({e})", file=sys.stderr)
+        return 2
+    except subprocess.TimeoutExpired:
+        print("relay check: the Windows half did not exit within 30 s", file=sys.stderr)
+        return 1
+    if result.returncode != 0:
+        lines = result.stderr.decode("utf-8", "replace").strip().splitlines()
+        print(f"relay check: Windows half exited with code {result.returncode}"
+              + (f": {lines[0]}" if lines else ""), file=sys.stderr)
+    return result.returncode
+
+
+def main() -> None:
     sockets = bind_sim_ports()
     chan_of = {s: chan for chan, s in sockets.items()}
 
     child = subprocess.Popen(
-        ["powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive",
-         "-ExecutionPolicy", "Bypass", "-File", ps1_windows_path],
+        windows_half_command(),
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0,
     )
 
@@ -123,6 +161,8 @@ def main(ps1_windows_path: str) -> None:
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
+    if len(sys.argv) > 2:
         sys.exit(__doc__)
-    main(sys.argv[1])
+    if sys.argv[1:] == ["--check"]:
+        sys.exit(check())
+    main()

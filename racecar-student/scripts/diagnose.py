@@ -14,6 +14,33 @@ import subprocess
 import os
 import sys
 
+# Test hook: a directory standing in for /proc.
+PROC = os.environ.get("RACECAR_PROC_DIR", "/proc")
+
+
+def wsl_version():
+    """0 outside WSL, 1 for WSL 1, 2 for WSL 2.
+
+    Kernel release: WSL 1 "4.4.0-19041-Microsoft"; WSL 2 "...-microsoft-standard-WSL2"
+    (older WSL 2 kernels: "4.19.x-microsoft-standard").
+    """
+    try:
+        with open(os.path.join(PROC, "version")) as f:
+            if "microsoft" not in f.read().lower():
+                return 0
+    except OSError:
+        return 0
+    try:
+        with open(os.path.join(PROC, "sys", "kernel", "osrelease")) as f:
+            release = f.read()
+    except OSError:
+        return 2
+    if "wsl2" in release.lower() or "microsoft-standard" in release.lower():
+        return 2
+    if "Microsoft" in release:
+        return 1
+    return 2
+
 
 def resolve_sim_ip():
     """Resolve the simulator IP using the same logic as racecar_core_sim.py."""
@@ -24,7 +51,7 @@ def resolve_sim_ip():
     # Check if we are running in WSL2
     is_wsl2 = False
     try:
-        with open("/proc/version") as f:
+        with open(os.path.join(PROC, "version")) as f:
             is_wsl2 = "microsoft" in f.read().lower()
     except OSError:
         pass
@@ -102,69 +129,83 @@ def check_local_bind():
 def relay_applies():
     """Whether 'racecar sim' uses the sim relay here (same gate as racecar_tool.sh).
 
-    Returns (applies, reason). The relay is used only on WSL2 in NAT mode; WSL1 and
-    mirrored mode share localhost with Windows and connect directly.
+    Returns (applies, reason). By default the relay is used only on WSL2 in NAT mode; WSL1
+    and mirrored mode share localhost with Windows and connect directly.
+    RACECAR_SIM_RELAY=0 disables it; RACECAR_SIM_RELAY=1 also uses it in mirrored mode.
     """
-    if os.environ.get("RACECAR_SIM_RELAY", "1") == "0":
+    if os.environ.get("RACECAR_SIM_RELAY", "") == "0":
         return False, "disabled by RACECAR_SIM_RELAY=0"
     if os.environ.get("RACECAR_SIM_IP"):
         return False, "RACECAR_SIM_IP is set explicitly"
-    try:
-        with open("/proc/sys/kernel/osrelease") as f:
-            if "wsl2" not in f.read().lower():
-                return False, "not running in WSL2"
-    except OSError:
+    if wsl_version() != 2:
         return False, "not running in WSL2"
+    if wsl_networking_mode() == "mirrored":
+        if os.environ.get("RACECAR_SIM_RELAY", "") == "1":
+            return True, "WSL2 mirrored networking, forced by RACECAR_SIM_RELAY=1"
+        return False, "WSL2 mirrored networking"
+    return True, "WSL2 NAT networking"
+
+
+def wsl_networking_mode():
+    """'nat', 'mirrored', ... from wslinfo; '' when unknown (older WSL supports NAT only)."""
     try:
-        mode = subprocess.run(
+        return subprocess.run(
             ["wslinfo", "--networking-mode"],
             capture_output=True,
             text=True,
             timeout=5,
         ).stdout.strip()
     except Exception:
-        mode = ""  # older WSL without wslinfo supports NAT only
-    if mode == "mirrored":
-        return False, "WSL2 mirrored networking"
-    return True, "WSL2 NAT networking"
+        return ""
+
+
+MIRRORED_ADVICE = [
+    "    WSL2 mirrored networking: camera datagrams between WSL and Windows may be lost, and",
+    "    'racecar sim' does not use the relay here by default. If camera labs freeze:",
+    "      - switch WSL to NAT: remove networkingMode=mirrored from %USERPROFILE%\\.wslconfig,",
+    "        run 'wsl --shutdown' in PowerShell and reopen Ubuntu; or",
+    "      - try the relay anyway (experimental, not yet verified in mirrored mode):",
+    "        RACECAR_SIM_RELAY=1 racecar sim <file.py>",
+]
+
+
+INTEROP_HINT = (
+    "Windows programs cannot be started from this Ubuntu (WSL interop is off). In PowerShell"
+    " run 'wsl --shutdown', reopen Ubuntu and try again; if it persists, run in Ubuntu:"
+    " echo ':WSLInterop:M::MZ::/init:PF' | sudo tee /proc/sys/fs/binfmt_misc/register"
+)
 
 
 def check_relay():
     """Check that the relay's Windows half starts and compiles.
 
-    With stdin closed at once, a healthy relay exits 0 straight away.
+    Runs relay_wsl.py --check, which starts the Windows half exactly as 'racecar sim' does
+    (as -EncodedCommand: PowerShell started through WSL interop hangs running a script file
+    from the \\\\wsl.localhost share). With stdin closed, a healthy relay exits 0 at once.
     """
-    ps1 = os.path.join(
-        os.path.dirname(os.path.abspath(__file__)), "sim_relay", "relay_win.ps1"
-    )
-    if not os.path.isfile(ps1):
-        return False, f"relay files missing ({ps1}); re-pull the scripts folder"
+    scripts = os.path.dirname(os.path.abspath(__file__))
+    relay = os.path.join(scripts, "sim_relay", "relay_wsl.py")
+    if not os.path.isfile(relay) or not os.path.isfile(
+        os.path.join(scripts, "sim_relay", "relay_win.ps1")
+    ):
+        return False, f"relay files missing ({os.path.dirname(relay)}); run update.sh scripts"
     try:
-        win_path = subprocess.run(
-            ["wslpath", "-w", ps1], capture_output=True, text=True, timeout=5
-        ).stdout.strip()
         result = subprocess.run(
-            [
-                "powershell.exe",
-                "-NoLogo",
-                "-NoProfile",
-                "-NonInteractive",
-                "-ExecutionPolicy",
-                "Bypass",
-                "-File",
-                win_path,
-            ],
+            [sys.executable, relay, "--check"],
             stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
-            timeout=30,
+            timeout=45,
         )
-        if result.returncode == 0:
-            return True, None
-        detail = (result.stderr or result.stdout).strip().splitlines()
-        return False, detail[0] if detail else f"exit code {result.returncode}"
     except Exception as e:
         return False, str(e)
+    if result.returncode == 0:
+        return True, None
+    detail = (result.stderr or result.stdout).strip().splitlines()
+    detail = detail[-1] if detail else f"exit code {result.returncode}"
+    if "Exec format error" in detail:
+        detail += ". " + INTEROP_HINT
+    return False, detail
 
 
 def check_wsl_adapter():
@@ -194,6 +235,27 @@ def main():
     print()
 
     issues = []
+
+    # 0. WSL version: RACECAR Neo needs WSL 2 on Windows
+    wsl = wsl_version()
+    if wsl == 2:
+        print("[0] WSL: WSL 2 (required for RACECAR Neo): OK")
+    elif wsl == 1:
+        distro = os.environ.get("WSL_DISTRO_NAME") or "<distro name from wsl -l -v>"
+        print("[0] WSL: WSL 1. RACECAR Neo needs WSL 2 (the simulator only accepts programs on")
+        print("    the same computer or in WSL 2, and WSL 1 has no WSLg for camera windows).")
+        print(f"    Convert (your files are kept): close Ubuntu, then in PowerShell run")
+        print(f"        wsl --set-version {distro} 2")
+        print("    If you must stay on WSL 1, you need RACECAR_SIM_IP=127.0.0.1 and an X server")
+        print("    (XLaunch, display 42) with DISPLAY=localhost:42.0; update.sh scripts writes them.")
+        issues.append(f"WSL 1: convert with 'wsl --set-version {distro} 2' in PowerShell")
+        if not os.environ.get("RACECAR_SIM_IP"):
+            issues.append(
+                "WSL 1 without RACECAR_SIM_IP=127.0.0.1: the library may send to your router"
+                " instead of the simulator"
+            )
+        if not os.environ.get("DISPLAY"):
+            issues.append("WSL 1 without DISPLAY: camera windows (cv2.imshow) cannot open")
 
     # 1. Resolve simulator IP
     sim_ip, ip_source = resolve_sim_ip()
@@ -233,9 +295,14 @@ def main():
 
     # 5. Simulator relay (WSL2 NAT only; replaces the old Windows Firewall rule)
     applies, reason = relay_applies()
+    mirrored = wsl_version() == 2 and wsl_networking_mode() == "mirrored"
     if not applies:
         print(f"[5] Simulator relay: not used ({reason})")
+        if mirrored:
+            print("\n".join(MIRRORED_ADVICE))
     else:
+        if mirrored:
+            print("\n".join(MIRRORED_ADVICE))
         relay_ok, relay_err = check_relay()
         if relay_ok:
             print(

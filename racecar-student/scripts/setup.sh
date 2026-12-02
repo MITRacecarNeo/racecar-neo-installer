@@ -6,7 +6,7 @@ LIB_URL="https://github.com/MITRacecarNeo/racecar-neo-library.git"
 CURR_URL="https://github.com/MITRacecarNeo/racecar-neo-"
 
 # Get the full path of the current script
-SCRIPT_PATH=$(readlink -f "$0" 2>/dev/null || echo "$(cd "$(dirname "$0")"; pwd)/$(basename "$0")")
+SCRIPT_PATH=$(readlink -f "$0" 2>/dev/null || echo "$(cd "$(dirname "$0")" || exit; pwd)/$(basename "$0")")
 
 # Extract the directory from the full path
 SCRIPT_DIR=$(dirname "$SCRIPT_PATH")
@@ -26,7 +26,8 @@ LOG_FILE="${LOG_DIR}/setup_$(date '+%Y-%m-%d_%H-%M-%S').log"
 
 # Log a message to both the console and the log file
 log() {
-    local msg="[$(date '+%Y-%m-%d %H:%M:%S')] $1"
+    local msg
+    msg="[$(date '+%Y-%m-%d %H:%M:%S')] $1"
     echo "$msg" >> "$LOG_FILE"
     echo "$1"
 }
@@ -76,6 +77,70 @@ log_silent "======================================"
 log 'Welcome to the RACECAR Neo command-line installer for Windows, Mac, and Linux.'
 log "Setup log: $LOG_FILE"
 
+# ============================================================================
+# Preflight: stop early on systems the toolchain cannot support (RC27-17).
+# 'setup.sh --check' runs only these checks.
+# ============================================================================
+if [ ! -f "${SCRIPT_DIR}/installer_common.sh" ]; then
+    echo "[ERROR] installer_common.sh is missing from ${SCRIPT_DIR}. Download the installer again."
+    exit 1
+fi
+# shellcheck source=installer_common.sh
+. "${SCRIPT_DIR}/installer_common.sh"
+
+log "Checking this computer..."
+rc_preflight_os 2>&1 | tee -a "$LOG_FILE"
+PREFLIGHT_RC=${PIPESTATUS[0]}
+# racecar-venv (~0.8 GB) and, on Mac/Linux, the simulator (~0.3 GB) go in the installer folder.
+rc_preflight_disk "$NEO_DIR" 2000 "the installer folder" 2>&1 | tee -a "$LOG_FILE"
+[ "${PIPESTATUS[0]}" -eq 0 ] || PREFLIGHT_RC=1
+if [ "${1:-}" = "--check" ]; then
+    log_silent "========== SETUP LOG END (--check) =========="
+    exit "$PREFLIGHT_RC"
+fi
+if [ "$PREFLIGHT_RC" -ne 0 ]; then
+    log ""
+    log "Setup stopped before changing anything. See the messages above."
+    log_silent "========== SETUP LOG END (ABORTED: preflight) =========="
+    exit 1
+fi
+
+# Python 3.9 and system packages on Ubuntu / WSL (RC27-102). Where apt can install python3.9 from
+# the deadsnakes PPA (Ubuntu 22.04, 24.04) this runs the apt commands setup.sh always ran, plus
+# python3.9-tk for tkinter (RC27-104; uv's Python 3.9 already includes tkinter).
+# Where it cannot (rc_python39_source: e.g. Ubuntu 26.04 on amd64), the PPA is not added and
+# Python 3.9 comes from uv, in the home folder, as on macOS. If apt fails anyway, uv is tried too.
+# Sets PYTHON39 (the interpreter for racecar-venv); returns 1 when there is none.
+ubuntu_python39() {
+    PYTHON39=python3.9
+    if [ "$(rc_python39_source)" != uv ]; then
+        # Single post-PPA apt call — triggers/ldconfig run once instead of three times.
+        run_pipe "yes | sudo add-apt-repository ppa:deadsnakes/ppa"
+        run_pipe "yes | sudo apt update"
+        run_pipe "yes | sudo apt install -y python3.9 python3.9-venv python3.9-tk ffmpeg libsm6 libxext6"
+        command -v python3.9 &> /dev/null && return 0
+        log "apt could not install Python 3.9 from the deadsnakes PPA; trying uv instead."
+    else
+        log "apt cannot install Python 3.9 from the deadsnakes PPA on this system; using uv instead."
+    fi
+    run_pipe "yes | sudo apt install -y ffmpeg libsm6 libxext6 curl"
+    log "Finding or installing Python 3.9..."
+    PYTHON39=$(rc_provision_python39_ubuntu 2> >(tee -a "$LOG_FILE" >&2))
+    [ -n "$PYTHON39" ] || return 1
+    log "Using Python 3.9: ${PYTHON39}"
+}
+
+# Shown when ubuntu_python39 finds no Python 3.9.
+ubuntu_python39_failed() {
+    log ""
+    echo -e "\e[1;31m[ERROR] Python 3.9 installation failed. Cannot continue setup.\e[0m"
+    log "Neither the deadsnakes PPA (apt) nor uv could provide Python 3.9; see the messages above."
+    log "Windows: install Ubuntu 22.04 for WSL (PowerShell: wsl --install -d Ubuntu-22.04) and run"
+    log "setup.sh there, or ask course staff about the modern-python version of this installer."
+    log_silent "========== SETUP LOG END (ABORTED) =========="
+    exit 1
+}
+
 # Check if setup has already been run
 ALREADY_INSTALLED=false
 if [ -f "${SCRIPT_DIR}/.local_bashrc.sh" ] || [ -d "${NEO_DIR}/racecar-venv" ] || [ -d "${NEO_DIR}/RacecarNeo-Simulator" ]; then
@@ -118,6 +183,7 @@ do
 done
 
 log '[2/4] Select your course curriculum: [oneshot, outreach, prereq, mites]'
+rc_print_curricula
 select CURRICULUM in oneshot outreach prereq mites
 do
     case $CURRICULUM in
@@ -129,30 +195,34 @@ do
             ;;
     esac
 done
+# select ends with nothing chosen at end of input: stop before changing anything.
+if [ -z "$PLATFORM" ] || [ -z "$CURRICULUM" ]; then
+    log ""
+    log "[ERROR] No operating system or curriculum was selected. Run setup.sh again and type a number."
+    log_silent "========== SETUP LOG END (ABORTED) =========="
+    exit 1
+fi
 
 # Resolve simulator destination.
 # Windows: must clone to C: drive — UNC paths (\\wsl.localhost\...) block
 # RacecarSim.exe DLL loads (dstorage.dll and other Unity-bundled native DLLs).
-# cmd.exe runs from /tmp to dodge the UNC-cwd warning; %USERPROFILE% (not
-# %USERNAME%) is the on-disk folder name, so renamed accounts, Microsoft
-# accounts, and profile folders containing spaces all work.
+# %USERPROFILE% (not %USERNAME%) is the on-disk folder name, so renamed accounts, Microsoft
+# accounts, profile folders containing spaces and non-ASCII user names all work (RC27-58).
 if [ "$PLATFORM" == 'windows' ]; then
-    WIN_PROFILE=$(cd /tmp && cmd.exe /c "echo %USERPROFILE%" 2>/dev/null | tr -d '\r' | tail -n1)
-    if [ -z "$WIN_PROFILE" ]; then
+    if ! WIN_PROFILE_WSL=$(rc_win_profile_wsl); then
         log ""
-        echo -e "\e[1;31m[ERROR] Could not detect Windows user profile via cmd.exe.\e[0m"
-        log "WSL must be able to invoke cmd.exe to install the simulator on the Windows drive."
+        printf '\033[1;31m[ERROR] Could not find your Windows user folder, where the simulator is installed.\033[0m\n'
+        printf '%s\n' "$WIN_PROFILE_WSL" | tee -a "$LOG_FILE"
         log_silent "========== SETUP LOG END (ABORTED) =========="
         exit 1
     fi
-    WIN_PROFILE_WSL=$(wslpath -u "$WIN_PROFILE" 2>/dev/null)
-    if [ -z "$WIN_PROFILE_WSL" ] || [ ! -d "$WIN_PROFILE_WSL" ]; then
-        log ""
-        echo -e "\e[1;31m[ERROR] Windows profile path not accessible from WSL: ${WIN_PROFILE}\e[0m"
-        log_silent "========== SETUP LOG END (ABORTED) =========="
-        exit 1
-    fi
+    WIN_PROFILE=$(wslpath -w "$WIN_PROFILE_WSL" 2>/dev/null)
     SIM_DEST="${WIN_PROFILE_WSL}/RacecarNeo-Simulator"
+    rc_preflight_disk "$WIN_PROFILE_WSL" 1000 "the simulator (Windows drive)" 2>&1 | tee -a "$LOG_FILE"
+    if [ "${PIPESTATUS[0]}" -ne 0 ]; then
+        log_silent "========== SETUP LOG END (ABORTED: disk) =========="
+        exit 1
+    fi
 else
     SIM_DEST="${NEO_DIR}/RacecarNeo-Simulator"
 fi
@@ -177,7 +247,14 @@ LIB_CLONE_LOG="${LOG_DIR}/.clone_lib.tmp"
 LABS_CLONE_LOG="${LOG_DIR}/.clone_labs.tmp"
 
 # --depth 1 implies --single-branch; -b PLATFORM still selects sim's branch.
-git clone --depth 1 --progress -b "${PLATFORM}" "${SIM_URL}" "${SIM_DEST}" >"${SIM_CLONE_LOG}" 2>&1 &
+# RACECAR_SKIP_SIM=1 skips the simulator download (~300 MB), e.g. for CI. Default: off.
+if [ "${RACECAR_SKIP_SIM:-0}" = 1 ]; then
+    log "RACECAR_SKIP_SIM=1: not downloading the simulator."
+    mkdir -p "${SIM_DEST}"
+    true &
+else
+    git clone --depth 1 --progress -b "${PLATFORM}" "${SIM_URL}" "${SIM_DEST}" >"${SIM_CLONE_LOG}" 2>&1 &
+fi
 SIM_PID=$!
 git clone --depth 1 --progress "${LIB_URL}" "${LIB_TMP}" >"${LIB_CLONE_LOG}" 2>&1 &
 LIB_PID=$!
@@ -277,23 +354,12 @@ if [ "$PLATFORM" == 'windows' ]; then
     run_pipe "yes | sudo apt update"
     run_pipe "yes | sudo apt install -y python-is-python3 python3-pip"
 
-    # Single post-PPA apt call — triggers/ldconfig run once instead of three times.
-    run_pipe "yes | sudo add-apt-repository ppa:deadsnakes/ppa"
-    run_pipe "yes | sudo apt update"
-    run_pipe "yes | sudo apt install -y python3.9 python3.9-venv ffmpeg libsm6 libxext6"
+    # Python 3.9: the deadsnakes PPA, or uv where apt cannot install it (RC27-102).
+    ubuntu_python39 || ubuntu_python39_failed
 
-    if ! command -v python3.9 &> /dev/null; then
-        log ""
-        echo -e "\e[1;31m[ERROR] Python 3.9 installation failed. Cannot continue setup.\e[0m"
-        log "Check that your Ubuntu version is supported by the deadsnakes PPA."
-        log "See https://launchpad.net/~deadsnakes/+archive/ubuntu/ppa for supported versions."
-        log_silent "========== SETUP LOG END (ABORTED) =========="
-        exit 1
-    fi
-
-    cd "$SCRIPT_DIR"/../..
+    cd "$SCRIPT_DIR"/../.. || exit 1
     log "Creating Python 3.9 virtual environment..."
-    run_cmd python3.9 -m venv racecar-venv
+    run_cmd "$PYTHON39" -m venv racecar-venv
 
     # Activate venv, upgrade pip, and install requirements
     if [ -f "${NEO_DIR}/racecar-venv/bin/activate" ]; then
@@ -309,16 +375,27 @@ if [ "$PLATFORM" == 'windows' ]; then
         exit 1
     fi
 
-    run_cmd busybox dos2unix "${SCRIPT_DIR}"/racecar_tool.sh
+    # LF line endings for the racecar tool. busybox is not in the Ubuntu 24.04 WSL image, and a
+    # missing busybox was logged as a command failure (post-check 9), so use sed.
+    rc_strip_cr "${SCRIPT_DIR}/racecar_tool.sh"
 
     log_silent "Writing .config file..."
 
-    # DISPLAY intentionally NOT set: WSL2+WSLg auto-injects DISPLAY=:0 before
+    # DISPLAY intentionally NOT set on WSL2: WSLg auto-injects DISPLAY=:0 before
     # .bashrc; hardcoding "localhost:42.0" (legacy XLaunch) breaks Qt/cv2.imshow.
-    echo "RACECAR_ABSOLUTE_PATH=${RACECAR_DIR}
+    # (WSL1 has no WSLg: see the fallback below.)
+    # %q quotes the path (spaces etc.): .config is sourced by every new shell.
+    echo "RACECAR_ABSOLUTE_PATH=$(printf '%q' "${RACECAR_DIR}")
 RACECAR_IP=127.0.0.1
 RACECAR_TEAM=student
 RACECAR_CONFIG_LOADED=TRUE" > "${SCRIPT_DIR}/.config"
+
+    # WSL 2 is required (RC27-01). A student who must stay on WSL 1 gets the documented
+    # fallback: RACECAR_SIM_IP=127.0.0.1, and DISPLAY=localhost:42.0 only if an X server answers.
+    if [ "$(rc_wsl_version)" = 1 ]; then
+        rc_wsl1_message 2>&1 | tee -a "$LOG_FILE"
+        rc_write_wsl1_fallback "${SCRIPT_DIR}/.config" 2>&1 | tee -a "$LOG_FILE"
+    fi
 
     log_silent "Writing .local_bashrc.sh..."
 
@@ -359,23 +436,12 @@ elif [ "$PLATFORM" == 'linux' ]; then
     run_pipe "yes | sudo apt update"
     run_pipe "yes | sudo apt install -y python-is-python3 python3-pip"
 
-    # Single post-PPA apt call — triggers/ldconfig run once instead of three times.
-    run_pipe "yes | sudo add-apt-repository ppa:deadsnakes/ppa"
-    run_pipe "yes | sudo apt update"
-    run_pipe "yes | sudo apt install -y python3.9 python3.9-venv ffmpeg libsm6 libxext6"
+    # Python 3.9: the deadsnakes PPA, or uv where apt cannot install it (RC27-102).
+    ubuntu_python39 || ubuntu_python39_failed
 
-    if ! command -v python3.9 &> /dev/null; then
-        log ""
-        echo -e "\e[1;31m[ERROR] Python 3.9 installation failed. Cannot continue setup.\e[0m"
-        log "Check that your Ubuntu version is supported by the deadsnakes PPA."
-        log "See https://launchpad.net/~deadsnakes/+archive/ubuntu/ppa for supported versions."
-        log_silent "========== SETUP LOG END (ABORTED) =========="
-        exit 1
-    fi
-
-    cd "$SCRIPT_DIR"/../..
+    cd "$SCRIPT_DIR"/../.. || exit 1
     log "Creating Python 3.9 virtual environment..."
-    run_cmd python3.9 -m venv racecar-venv
+    run_cmd "$PYTHON39" -m venv racecar-venv
 
     # Activate venv, upgrade pip, and install requirements
     if [ -f "${NEO_DIR}/racecar-venv/bin/activate" ]; then
@@ -391,12 +457,15 @@ elif [ "$PLATFORM" == 'linux' ]; then
         exit 1
     fi
 
-    run_cmd busybox dos2unix "${SCRIPT_DIR}"/racecar_tool.sh
+    # LF line endings for the racecar tool. busybox is not in the Ubuntu 24.04 WSL image, and a
+    # missing busybox was logged as a command failure (post-check 9), so use sed.
+    rc_strip_cr "${SCRIPT_DIR}/racecar_tool.sh"
 
     log_silent "Writing .config file..."
 
     # UDP buffer tuning lives in _racecar_tune_udp (lazy, called from 'racecar sim').
-    echo "RACECAR_ABSOLUTE_PATH=${RACECAR_DIR}
+    # %q quotes the path (spaces etc.): .config is sourced by every new shell.
+    echo "RACECAR_ABSOLUTE_PATH=$(printf '%q' "${RACECAR_DIR}")
 RACECAR_IP=127.0.0.1
 RACECAR_TEAM=student
 RACECAR_CONFIG_LOADED=TRUE" > "${SCRIPT_DIR}/.config"
@@ -440,32 +509,46 @@ elif [ "$PLATFORM" == 'mac' ]; then
         run_cmd xcode-select --install
     fi
 
-    run_cmd /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+    # Homebrew: install it only if it is missing, then load it into THIS shell. On Apple Silicon
+    # /opt/homebrew/bin is not on PATH until brew shellenv runs, so later brew calls in the same
+    # run would fail with "command not found".
+    if ! command -v brew >/dev/null 2>&1 && [ ! -x /opt/homebrew/bin/brew ] && [ ! -x /usr/local/bin/brew ]; then
+        run_cmd /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+    fi
+    BREW_BIN=""
+    for b in /opt/homebrew/bin/brew /usr/local/bin/brew "$(command -v brew 2>/dev/null)"; do
+        if [ -n "$b" ] && [ -x "$b" ]; then BREW_BIN="$b"; break; fi
+    done
+    if [ -n "$BREW_BIN" ]; then
+        eval "$("$BREW_BIN" shellenv)"
+        BREW_LINE="eval \"\$(${BREW_BIN} shellenv)\""
+        for f in ~/.zprofile ~/.bash_profile; do
+            grep -qxF "$BREW_LINE" "$f" 2>/dev/null || echo "$BREW_LINE" >> "$f"
+        done
+        run_cmd brew install python3
+    else
+        log "Homebrew is not available; continuing without it (it is not needed for racecar-venv)."
+    fi
 
-    echo 'eval "$(/opt/homebrew/bin/brew shellenv)"' >> ~/.zprofile
-    echo 'eval "$(/opt/homebrew/bin/brew shellenv)"' >> ~/.bash_profile
-
-    run_cmd brew install python3
-
-    echo 'export PATH="/usr/local/opt/python/libexec/bin:$PATH"' >> ~/.zprofile
-    echo 'export PATH="/usr/local/opt/python/libexec/bin:$PATH"' >> ~/.bash_profile
-
-    run_cmd python3 -m pip install --upgrade pip
-
-    # Set up venv on mac
-    run_cmd brew install python@3.9
-
-    if ! command -v python3.9 &> /dev/null; then
+    # Python 3.9 for racecar-venv. Homebrew disabled python@3.9 on 2026-10-15, so
+    # 'brew install python@3.9' fails. rc_provision_python39_mac uses an existing python3.9,
+    # else installs one with uv (into your home folder) or from python.org (RC27-02).
+    log "Finding or installing Python 3.9..."
+    PYTHON39=$(rc_provision_python39_mac 2> >(tee -a "$LOG_FILE" >&2))
+    if [ -z "$PYTHON39" ]; then
         log ""
-        echo -e "\e[1;31m[ERROR] Python 3.9 installation failed. Cannot continue setup.\e[0m"
-        log "Try running: brew install python@3.9 manually to see the error."
+        printf '\033[1;31m[ERROR] Python 3.9 installation failed. Cannot continue setup.\033[0m\n'
+        log "Install Python 3.9.13 from https://www.python.org/downloads/release/python-3913/"
+        log "(macOS 64-bit universal2 installer), open a new Terminal, check 'python3.9 --version',"
+        log "then delete the racecar-neo-installer folder, clone it again and re-run setup.sh."
         log_silent "========== SETUP LOG END (ABORTED) =========="
         exit 1
     fi
+    log "Using Python 3.9: ${PYTHON39}"
 
-    cd "$SCRIPT_DIR"/../..
+    cd "$SCRIPT_DIR"/../.. || exit 1
     log "Creating Python 3.9 virtual environment..."
-    run_cmd python3.9 -m venv racecar-venv
+    run_cmd "$PYTHON39" -m venv racecar-venv
 
     # Activate venv, upgrade pip, and install requirements
     if [ -f "${NEO_DIR}/racecar-venv/bin/activate" ]; then
@@ -484,7 +567,8 @@ elif [ "$PLATFORM" == 'mac' ]; then
     log_silent "Writing .config file..."
 
     # UDP buffer tuning lives in _racecar_tune_udp (lazy, called from 'racecar sim').
-    echo "RACECAR_ABSOLUTE_PATH=${RACECAR_DIR}
+    # %q quotes the path (spaces etc.): .config is sourced by every new shell.
+    echo "RACECAR_ABSOLUTE_PATH=$(printf '%q' "${RACECAR_DIR}")
 RACECAR_IP=127.0.0.1
 RACECAR_TEAM=student
 RACECAR_CONFIG_LOADED=TRUE" > "${SCRIPT_DIR}/.config"
@@ -552,26 +636,30 @@ log "=========================================================================="
 PASS=0
 FAIL=0
 
+# printf '%s' (not echo -e): messages can hold Windows paths such as \\wsl.localhost\...\relay_win.ps1,
+# whose backslash sequences (\r, \n, ...) echo -e would turn into control characters.
 check_pass() {
-    echo -e "  \e[32m[PASS]\e[0m $1"
+    printf '  \033[32m[PASS]\033[0m %s\n' "$1"
     log_silent "[PASS] $1"
     PASS=$((PASS + 1))
 }
 
 check_fail() {
-    echo -e "  \e[31m[FAIL]\e[0m $1"
+    printf '  \033[31m[FAIL]\033[0m %s\n' "$1"
     log_silent "[FAIL] $1"
     FAIL=$((FAIL + 1))
 }
 
 # Non-fatal: reported, but not counted as a failed check.
 check_warn() {
-    echo -e "  \e[33m[WARN]\e[0m $1"
+    printf '  \033[33m[WARN]\033[0m %s\n' "$1"
     log_silent "[WARN] $1"
 }
 
 # 1. Simulator folder
-if [ -d "${NEO_DIR}/RacecarNeo-Simulator" ]; then
+if [ "${RACECAR_SKIP_SIM:-0}" = 1 ]; then
+    check_warn "Simulator download skipped (RACECAR_SKIP_SIM=1): run update.sh sim to install it"
+elif [ -d "${NEO_DIR}/RacecarNeo-Simulator" ]; then
     check_pass "Simulator folder exists"
 else
     check_fail "Simulator folder not found"
@@ -686,6 +774,13 @@ if [ -f "${NEO_DIR}/racecar-venv/bin/activate" ]; then
     else
         check_fail "Missing Python packages:${DEP_MISSING}"
     fi
+    # tkinter (standard library, but a separate apt package): utility/hsv-p_tuner.py needs it
+    # (RC27-104). A warning, not a failed check: everything else works without it.
+    if TK_HINT=$(rc_tkinter_hint "${NEO_DIR}/racecar-venv/bin/python3"); then
+        check_pass "tkinter available (utility/hsv-p_tuner.py)"
+    else
+        check_warn "tkinter is missing, so utility/hsv-p_tuner.py cannot open: ${TK_HINT}"
+    fi
 else
     check_fail "Cannot verify dependencies — virtual environment not found"
 fi
@@ -696,15 +791,12 @@ if [ "$PLATFORM" == 'windows' ]; then
     WSL_NET_MODE="unknown"
     SIM_IP="unknown"
 
-    # WSL2's kernel release contains "WSL2"; WSL1's doesn't. osrelease is
-    # the authoritative source (more reliable than /proc/version).
-    if grep -qi "microsoft" /proc/version 2>/dev/null; then
-        if grep -qi "WSL2" /proc/sys/kernel/osrelease 2>/dev/null; then
-            WSL_VERSION="WSL2"
-        else
-            WSL_VERSION="WSL1"
-        fi
-    fi
+    # Kernel release: WSL1 "4.4.0-19041-Microsoft", WSL2 "...-microsoft-standard[-WSL2]"
+    # (rc_wsl_version; older WSL2 kernels have no "WSL2" in the name).
+    case "$(rc_wsl_version)" in
+        1) WSL_VERSION="WSL1" ;;
+        2) WSL_VERSION="WSL2" ;;
+    esac
 
     # Detect networking mode and resolve simulator IP
     if [ "$WSL_VERSION" == "WSL1" ]; then
@@ -728,21 +820,33 @@ if [ "$PLATFORM" == 'windows' ]; then
         fi
     fi
 
-    check_pass "WSL environment: ${WSL_VERSION}, networking: ${WSL_NET_MODE}"
+    if [ "$WSL_VERSION" == "WSL1" ]; then
+        # Not a failed check (the fallback in .config lets WSL1 work), but WSL2 is required by
+        # the current simulator and relay.
+        check_warn "WSL environment: WSL1. RACECAR Neo needs WSL 2: in PowerShell run  wsl --set-version ${WSL_DISTRO_NAME:-<distro>} 2  (WSL 1 fallback written to .config)"
+    else
+        check_pass "WSL environment: ${WSL_VERSION}, networking: ${WSL_NET_MODE}"
+    fi
     log_silent "  Simulator IP will resolve to: ${SIM_IP}"
 
     # 'racecar sim' uses the sim relay only on WSL2 in NAT mode (see racecar_tool.sh); WSL1 and
     # mirrored mode share localhost with Windows and connect directly. Same gate as the tool.
     WSLINFO_MODE=$(wslinfo --networking-mode 2>/dev/null | tr -d '\r')
-    if [ "$WSL_VERSION" == "WSL2" ] && [ "$WSLINFO_MODE" != "mirrored" ]; then
+    if [ "$WSL_VERSION" == "WSL2" ] && [ "$WSLINFO_MODE" == "mirrored" ]; then
+        # RC27-14: the relay's notes say camera datagrams are lost in mirrored mode too, but the
+        # relay is not used there by default (not verified). Tell the student their options.
+        check_warn "WSL2 mirrored networking: if camera labs freeze, switch WSL to NAT (remove networkingMode=mirrored from %USERPROFILE%\\.wslconfig, then wsl --shutdown) or try RACECAR_SIM_RELAY=1 racecar sim <file> (experimental)"
+    fi
+    if [ "$WSL_VERSION" == "WSL2" ] && { [ "$WSLINFO_MODE" != "mirrored" ] || [ "${RACECAR_SIM_RELAY:-}" = "1" ]; }; then
         # The relay's Windows half must start and compile. With stdin closed at once, a
         # healthy relay exits 0 straight away. A failure is a warning, not a failed check:
         # 'racecar sim' falls back to the direct connection if the relay cannot start.
-        RELAY_PS1=$(wslpath -w "${SCRIPT_DIR}/sim_relay/relay_win.ps1" 2>/dev/null)
-        if [ -n "$RELAY_PS1" ] && powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$RELAY_PS1" </dev/null >/dev/null 2>&1; then
+        # relay_wsl.py --check starts it exactly as 'racecar sim' does (no script file on the
+        # \\wsl.localhost share, where PowerShell started through interop hangs).
+        if RELAY_ERR=$(python3 "${SCRIPT_DIR}/sim_relay/relay_wsl.py" --check 2>&1 >/dev/null); then
             check_pass "Simulator relay starts on Windows"
         else
-            check_warn "Simulator relay could not start (powershell.exe ${RELAY_PS1}); 'racecar sim' will connect directly, and camera labs may freeze"
+            check_warn "Simulator relay could not start (${RELAY_ERR:-unknown error}); 'racecar sim' will connect directly, and camera labs may freeze"
         fi
     else
         log_silent "  Simulator relay not used (${WSL_VERSION}, ${WSL_NET_MODE})"
@@ -803,6 +907,10 @@ else
     echo "##                                                                      ##"
     echo -e "##########################################################################\e[0m"
 fi
+echo ""
+
+# How to start the simulator (RC27-15): 'racecar open_sim', and on Windows the real folder.
+rc_print_sim_start "$PLATFORM" "$NEO_DIR" "${WIN_PROFILE:-}" | tee -a "$LOG_FILE"
 echo ""
 
 echo -e "\e[1;32mRACECAR Neo Setup Complete.\e[0m"

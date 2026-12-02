@@ -46,27 +46,31 @@ _racecar_tune_udp() {
 # 127.0.0.1 inside WSL, and its Windows half talks to RacecarSim on Windows' 127.0.0.1. No
 # firewall rule is needed.
 #
-# The relay is used ONLY on WSL2 in NAT mode. WSL1 and mirrored mode share localhost with
-# Windows, so the relay's ports would collide with the simulator's; those setups (and macOS /
-# Linux) keep the direct path unchanged. RACECAR_SIM_RELAY=0 disables the relay, and an
-# explicitly set RACECAR_SIM_IP is always respected.
+# By default the relay is used ONLY on WSL2 in NAT mode. WSL1 and mirrored mode share
+# localhost with Windows, so the relay's ports may collide with the simulator's; those setups
+# (and macOS / Linux) keep the direct path unchanged.
+#   RACECAR_SIM_RELAY=0  never use the relay.
+#   RACECAR_SIM_RELAY=1  also use it in WSL2 mirrored mode (opt-in, not verified: the relay's
+#                        notes say camera datagrams are lost in mirrored mode too). If the
+#                        relay cannot start, 'racecar sim' falls back to the direct path.
+# An explicitly set RACECAR_SIM_IP is always respected (no relay).
 _racecar_relay_wanted() {
-  [ "${RACECAR_SIM_RELAY:-1}" != "0" ] || return 1
-  [ -z "$RACECAR_SIM_IP" ] || return 1
-  # WSL2 only: its kernel release contains "WSL2"; WSL1 and native Linux do not.
-  grep -qi "WSL2" /proc/sys/kernel/osrelease 2>/dev/null || return 1
-  # Not mirrored mode. Older WSL builds without wslinfo only support NAT.
+  [ "${RACECAR_SIM_RELAY:-}" != "0" ] || return 1
+  [ -z "${RACECAR_SIM_IP:-}" ] || return 1
+  # WSL2 only: its kernel release contains "microsoft-standard" (and "WSL2" since 5.10);
+  # WSL1 ("4.4.0-...-Microsoft") and native Linux do not.
+  grep -qiE "WSL2|microsoft-standard" "${RACECAR_PROC_DIR:-/proc}/sys/kernel/osrelease" 2>/dev/null || return 1
+  # Not mirrored mode, unless forced. Older WSL builds without wslinfo only support NAT.
   local mode
   mode=$(wslinfo --networking-mode 2>/dev/null | tr -d '\r')
-  [ "$mode" != "mirrored" ]
+  [ "$mode" != "mirrored" ] || [ "${RACECAR_SIM_RELAY:-}" = "1" ]
 }
 
 # Stop relays left behind by an earlier run (for example, a terminal closed mid-lab). They hold
 # ports 5064/5065 and would block the new relay.
 _racecar_relay_clear_stale() {
   pkill -u "$(id -u)" -f "[s]im_relay/relay_wsl.py" 2>/dev/null || return 0
-  local i
-  for i in $(seq 1 30); do
+  for _ in $(seq 1 30); do
     pgrep -u "$(id -u)" -f "[s]im_relay/relay_wsl.py" >/dev/null 2>&1 || return 0
     sleep 0.1
   done
@@ -86,8 +90,7 @@ _racecar_relay_start() {
   python3 "$dir/relay_wsl.py" "$(wslpath -w "$dir/relay_win.ps1")" >"$log" 2>&1 &
   RACECAR_RELAY_PID=$!
   disown "$RACECAR_RELAY_PID" 2>/dev/null
-  local i
-  for i in $(seq 1 40); do
+  for _ in $(seq 1 40); do
     if grep -q "relay ready" "$log"; then
       rm -f "$log"
       return 0
@@ -105,8 +108,7 @@ _racecar_relay_start() {
 _racecar_relay_stop() {
   if [ -n "$RACECAR_RELAY_PID" ]; then
     kill "$RACECAR_RELAY_PID" 2>/dev/null
-    local i
-    for i in $(seq 1 20); do
+    for _ in $(seq 1 20); do
       kill -0 "$RACECAR_RELAY_PID" 2>/dev/null || break
       sleep 0.1
     done
@@ -183,7 +185,8 @@ racecar() {
       # Locate the simulator folder. RACECAR_ABSOLUTE_PATH is the racecar-student
       # dir; the simulator lives one level up alongside it (and on Windows, that
       # path is a symlink into /mnt/c/Users/<user>/RacecarNeo-Simulator).
-      local sim_root="$(dirname "$RACECAR_ABSOLUTE_PATH")/RacecarNeo-Simulator"
+      local sim_root
+      sim_root="$(dirname "$RACECAR_ABSOLUTE_PATH")/RacecarNeo-Simulator"
       if [ ! -d "$sim_root" ]; then
         echo "Error: simulator folder not found at ${sim_root}."
         echo "Run setup.sh or 'bash \$(dirname \"\$RACECAR_ABSOLUTE_PATH\")/racecar-student/scripts/update.sh' to install it."
@@ -244,7 +247,8 @@ racecar() {
       ;;
 
     open_sim_folder)
-      local sim_root="$(dirname "$RACECAR_ABSOLUTE_PATH")/RacecarNeo-Simulator"
+      local sim_root
+      sim_root="$(dirname "$RACECAR_ABSOLUTE_PATH")/RacecarNeo-Simulator"
       if [ ! -d "$sim_root" ]; then
         echo "Error: simulator folder not found at ${sim_root}."
         return 1
