@@ -1,0 +1,122 @@
+name: installer-ci
+
+# ShellCheck, the hermetic installer tests, the dependency lock files, the PowerShell bootstrap,
+# and a real non-interactive setup on Ubuntu 22.04, 24.04 and 26.04 and macOS 15 (Apple silicon and
+# Intel) with the default Python (3.12), run twice to prove the second run changes
+# nothing. Nothing here pushes or publishes.
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  shellcheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: ShellCheck (warnings and errors)
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq shellcheck
+          shellcheck --version
+          shellcheck -S warning racecar-student/scripts/*.sh tests/*.sh tools/*.sh
+
+  unit-tests:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          # The sandbox's tested Pythons (tests/helpers.sh): 3.9 (legacy) and 3.10 (default).
+          python-version: |
+            3.9
+            3.10
+      - name: Hermetic installer tests (fake GitHub remotes, stub uv/sudo/curl, nothing downloaded)
+        run: bash tests/run.sh
+
+  constraints:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install uv (the version setup.sh pins)
+        run: |
+          v=$(sed -n 's/^RC_UV_VERSION="\([^"]*\)".*/\1/p' racecar-student/scripts/installer_common.sh)
+          curl -LsSf "https://astral.sh/uv/$v/install.sh" | env UV_INSTALL_DIR="$HOME/.local/bin" UV_NO_MODIFY_PATH=1 sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: constraints/ is reproducible from requirements.txt
+        run: bash tools/compile_constraints.sh --check
+
+  install-ps1:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: install.ps1 parses (Windows PowerShell 5.1)
+        shell: powershell
+        run: |
+          $errors = $null; $tokens = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile("$PWD\install.ps1", [ref]$tokens, [ref]$errors)
+          if ($errors) { $errors | ForEach-Object { $_.ToString() }; exit 1 }
+      - name: install.ps1 -WhatIf changes nothing and exits 0
+        shell: powershell
+        run: |
+          .\install.ps1 -Curriculum prereq -WhatIf
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: install.ps1 sets up WSL 2 by itself (no WSL, old WSL, no Ubuntu, Ubuntu on WSL 1)
+        shell: powershell
+        run: |
+          .\tests\windows\test_install_ps1.ps1
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+  setup:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04, ubuntu-26.04, macos-15, macos-15-intel]   # macOS: Apple silicon, Intel
+    runs-on: ${{ matrix.os }}
+    env:
+      # macOS: skip the ~300 MB simulator download (the Linux jobs download theirs).
+      RACECAR_SKIP_SIM: ${{ startsWith(matrix.os, 'macos') && '1' || '0' }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Place the installer where students clone it
+        run: cp -r "$GITHUB_WORKSPACE" "$HOME/racecar-neo-installer"
+      - name: setup.sh --check
+        run: bash "$HOME/racecar-neo-installer/racecar-student/scripts/setup.sh" --check
+      - name: setup.sh --yes (default Python, no prompts)
+        run: |
+          bash "$HOME/racecar-neo-installer/racecar-student/scripts/setup.sh" --yes --curriculum prereq </dev/null | tee setup1.out
+          grep -E "All [0-9]+ checks passed" setup1.out
+      - name: Second run changes nothing
+        run: |
+          touch marker; sleep 2
+          bash "$HOME/racecar-neo-installer/racecar-student/scripts/setup.sh" --yes --curriculum prereq </dev/null | tee setup2.out
+          grep -E "All [0-9]+ checks passed" setup2.out
+          changed=$(find "$HOME/racecar-neo-installer" "$HOME/.bashrc" "$HOME/.zshrc" \
+            -path "*/racecar-student/scripts/.logs" -prune -o ! -type d -newer marker -print 2>/dev/null || true)
+          if [ -n "$changed" ]; then echo "Changed by the second run:"; echo "$changed"; exit 1; fi
+      - name: racecar-venv has the default Python and the course packages
+        run: |
+          want=$(bash -c '. "$1/installer_common.sh"; rc_default_python "$1"' _ "$HOME/racecar-neo-installer/racecar-student/scripts")   # the constraints file marked "racecar: default"
+          "$HOME/racecar-neo-installer/racecar-venv/bin/python3" -c "import sys, numpy, cv2, pandas, matplotlib, scipy, tkinter, racecar_core, racecar_utils; from scipy.optimize import curve_fit; v='%d.%d' % sys.version_info[:2]; print(sys.version, numpy.__version__, cv2.__version__, scipy.__version__, tkinter.TkVersion); assert v == '$want', v"
+      - name: racecar test (and racecar doctor) in a new shell
+        run: |
+          if [ "$RUNNER_OS" = macOS ]; then
+            zsh -ic 'racecar test'
+            zsh -ic 'racecar doctor' || true   # no simulator downloaded: the version check reports it
+          else
+            bash -ic 'racecar test && racecar doctor'
+          fi
+      - name: update.sh all (upgrade path; scripts from this commit, not upstream main)
+        if: runner.os == 'Linux'
+        run: |
+          bash "$HOME/racecar-neo-installer/racecar-student/scripts/update.sh" all --os linux --no-self-update | tee update.out
+          grep -E "All [0-9]+ checks passed" update.out
+          grep "Simulator and library match" update.out
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: setup-logs-${{ matrix.os }}
+          path: ~/racecar-neo-installer/racecar-student/scripts/.logs/
