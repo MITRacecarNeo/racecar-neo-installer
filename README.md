@@ -13,7 +13,7 @@ For Windows 10/11 (through WSL 2), macOS 12 (Monterey) or newer, and Linux (Ubun
 - **Linux:** Ubuntu 22.04 or newer (including 26.04, which a plain `wsl --install` now installs) with `sudo` access (only for a few system libraries: `ffmpeg`, `libsm6`, `libxext6`, `curl`).
 - `git`, to clone this repository (macOS and Linux).
 
-You do **not** need to install Python yourself. `setup.sh` installs [uv](https://docs.astral.sh/uv/) and, with it, Python into your home folder (`~/.local/bin/uv`, `~/.local/share/uv/python`; no `sudo`, no deadsnakes PPA, no Homebrew), then creates a dedicated virtual environment (`racecar-venv`) with the RACECAR Python packages from `racecar-student/scripts/requirements.txt`, at the tested versions in `racecar-student/scripts/constraints/py3.X.txt`.
+You do **not** need to install Python yourself. `setup.sh` picks it by itself: on Ubuntu 24.04 it uses the system Python 3.12 (and installs `python3.12-venv` and `python3.12-tk` with apt if they are missing), so Ubuntu's security updates keep it patched; everywhere else (Ubuntu 22.04, 26.04, macOS) it installs [uv](https://docs.astral.sh/uv/) and, with it, Python 3.12 into your home folder (`~/.local/bin/uv`, `~/.local/share/uv/python`; no `sudo`, no deadsnakes PPA, no Homebrew). It then creates a dedicated virtual environment (`racecar-venv`) with the RACECAR Python packages from `racecar-student/scripts/requirements.txt`, at the tested versions in `racecar-student/scripts/constraints/py3.X.txt`.
 
 `bash racecar-neo-installer/racecar-student/scripts/setup.sh --check` checks your computer (operating system version, WSL version, free disk space) without installing anything. `setup.sh` runs the same checks first and stops, with alternatives, on Ubuntu older than 22.04 and macOS older than 12 (RacecarSim v2.9.1+ needs macOS 12; the 2026-27 autograders need RacecarSim v2.9.4+).
 
@@ -29,7 +29,7 @@ Download [`install.ps1`](install.ps1), open PowerShell in the folder you saved i
 powershell -ExecutionPolicy Bypass -File install.ps1 -Curriculum prereq
 ```
 
-It checks Windows and virtualization, checks WSL 2 (if WSL is missing it prints the one administrator command to run, `wsl --install --no-distribution`, and asks you to restart), installs Ubuntu if you have none (Ubuntu asks you to choose a user name and password), runs `setup.sh` inside Ubuntu without any questions, and adds **RacecarSim** to your Start menu. Run it again at any time: it only does what is still missing. Add `-WhatIf` to see every step without changing anything, and `-Python 3.12` (for example) to choose the Python version.
+It checks Windows and virtualization, then sets up WSL 2 by itself: if WSL is missing it installs it (Windows asks you once to allow administrator rights) and, after the restart, continues on its own when you log in; it updates the WSL built into older Windows 10 (`wsl --update`, needed for camera windows); it makes WSL 2 the default and installs Ubuntu 24.04 if you have no Ubuntu (Ubuntu asks you to choose a user name and password); and if your Ubuntu runs on WSL 1 (older course instructions said to switch to it), it converts it to WSL 2, keeping your files. It then runs `setup.sh` inside Ubuntu without any questions, and adds **RacecarSim** to your Start menu. Run it again at any time: it only does what is still missing. Add `-WhatIf` to see every step without changing anything, and `-Python 3.12` (for example) to choose the Python version.
 
 ### macOS and Linux
 
@@ -99,7 +99,7 @@ After updating, close and re-open your terminal to load the new `racecar` tool.
 
 ## Windows (WSL) notes
 
-- **WSL 2 is required.** Check with `wsl -l -v` in PowerShell (VERSION column). `setup.sh` and `diagnose.py` detect WSL 1 and print the conversion command, `wsl --set-version <distro name> 2` (your files are kept). If you must stay on WSL 1, `setup.sh` (and `update.sh scripts`) write the fallback to `racecar-student/scripts/.config`: `RACECAR_SIM_IP=127.0.0.1`, and `DISPLAY=localhost:42.0` only if an X server (XLaunch/Xming, display 42) is running at that moment.
+- **WSL 2 is required.** Check with `wsl -l -v` in PowerShell (VERSION column). `install.ps1` converts a WSL 1 Ubuntu to WSL 2 by itself; `setup.sh` and `diagnose.py` (run inside Ubuntu) detect WSL 1 and print the conversion command, `wsl --set-version <distro name> 2` (your files are kept). If you must stay on WSL 1, `setup.sh` (and `update.sh scripts`) write the fallback to `racecar-student/scripts/.config`: `RACECAR_SIM_IP=127.0.0.1`, and `DISPLAY=localhost:42.0` only if an X server (XLaunch/Xming, display 42) is running at that moment.
 
 - The simulator is installed on the Windows drive at `%USERPROFILE%\RacecarNeo-Simulator` (Windows cannot load the simulator's DLLs from a WSL path). `racecar-neo-installer/RacecarNeo-Simulator` is a link to that folder.
 - **No Windows Firewall rule is needed.** In WSL2's default (NAT) networking mode, `racecar sim` automatically starts a small relay that carries simulator traffic between WSL and Windows. Set `RACECAR_SIM_RELAY=0` to turn the relay off.

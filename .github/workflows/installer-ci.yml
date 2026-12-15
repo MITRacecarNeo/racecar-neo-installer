@@ -64,6 +64,11 @@ jobs:
         run: |
           .\install.ps1 -Curriculum prereq -WhatIf
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: install.ps1 sets up WSL 2 by itself (no WSL, old WSL, no Ubuntu, Ubuntu on WSL 1)
+        shell: powershell
+        run: |
+          .\tests\windows\test_install_ps1.ps1
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
   setup:
     strategy:

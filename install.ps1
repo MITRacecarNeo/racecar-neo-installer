@@ -52,6 +52,8 @@ param(
 $ErrorActionPreference = 'Stop'
 $env:WSL_UTF8 = '1'   # wsl.exe prints UTF-8 instead of UTF-16 (newer WSL); NULs are stripped too
 $script:Step = 0
+# tests/test_install_ps1.ps1 replaces wsl.exe and the administrator prompt with stand-ins.
+$script:WslExe = if ($env:RACECAR_TEST_WSL) { $env:RACECAR_TEST_WSL } else { 'wsl.exe' }
 
 function Write-Step([string]$Text) {
     $script:Step++
@@ -68,9 +70,48 @@ function Stop-Install([string]$Text) {
 # Runs wsl.exe and returns its output as text lines (without the UTF-16 NULs of older WSL).
 function Invoke-Wsl {
     $ErrorActionPreference = 'Continue'   # Windows PowerShell turns native stderr into errors
-    $out = & wsl.exe @args 2>&1
+    $out = & $script:WslExe @args 2>&1
     $script:WslExit = $LASTEXITCODE
     @($out | ForEach-Object { "$_" -replace "`0", '' } | Where-Object { $_ -ne '' })
+}
+
+# Runs one wsl.exe command with administrator rights: directly when this PowerShell already has
+# them, otherwise through the Windows "allow this app to make changes" prompt. Returns the exit
+# code, or -1 when the prompt was declined.
+function Invoke-WslAsAdmin([string]$What, [string[]]$WslArgs) {
+    if ($isAdmin -and -not $env:RACECAR_TEST_ELEVATE) {
+        & $script:WslExe @WslArgs
+        return $LASTEXITCODE
+    }
+    Write-Host "$What needs administrator rights: Windows will ask you to allow it." -ForegroundColor Yellow
+    $command = "& '$($script:WslExe)' $($WslArgs -join ' '); exit `$LASTEXITCODE"
+    if ($env:RACECAR_TEST_ELEVATE) {
+        & powershell.exe -NoProfile -ExecutionPolicy Bypass -Command $command
+        return $LASTEXITCODE
+    }
+    try {
+        $p = Start-Process powershell.exe -Verb RunAs -Wait -PassThru `
+            -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', $command)
+        return $p.ExitCode
+    } catch {
+        return -1
+    }
+}
+
+# After the restart that installing WSL needs, Windows runs this script again once, with the
+# same options, when the student logs in (HKCU RunOnce: no administrator rights, nothing left
+# behind). Returns $false when the script has no file to run again (for example, piped in).
+function Register-ResumeAfterRestart {
+    if (-not $PSCommandPath) { return $false }
+    $line = "powershell.exe -NoExit -ExecutionPolicy Bypass -File `"$PSCommandPath`" -Curriculum $Curriculum"
+    foreach ($p in @(@('Python', $Python), @('Distro', $Distro), @('InstallerUrl', $InstallerUrl), @('Ref', $Ref))) {
+        if ($p[1]) { $line += " -$($p[0]) `"$($p[1])`"" }
+    }
+    $key = if ($env:RACECAR_TEST_RUNONCE_KEY) { $env:RACECAR_TEST_RUNONCE_KEY } else {
+        'HKCU:\Software\Microsoft\Windows\CurrentVersion\RunOnce' }
+    if (-not (Test-Path -LiteralPath $key)) { $null = New-Item -Path $key -Force }
+    Set-ItemProperty -LiteralPath $key -Name 'RacecarNeoInstall' -Value $line
+    return $true
 }
 
 # Runs a command in the distro with its output shown on screen; stops on failure.
@@ -79,7 +120,7 @@ function Invoke-InDistro([string]$What, [string[]]$Command, [switch]$AsRoot) {
     if ($AsRoot) { $wslArgs += @('-u', 'root') }
     $wslArgs += @('--cd', '~', '--exec') + $Command
     if (-not $PSCmdlet.ShouldProcess("${Distro}: $($Command -join ' ')", $What)) { return }
-    & wsl.exe @wslArgs
+    & $script:WslExe @wslArgs
     if ($LASTEXITCODE -ne 0) { Stop-Install "$What failed (exit code $LASTEXITCODE). Scroll up for the error." }
 }
 
@@ -109,19 +150,37 @@ Write-Step 'Checking the Windows Subsystem for Linux (WSL)'
 $null = Invoke-Wsl --status
 if ($script:WslExit -ne 0) {
     $cmd = 'wsl --install --no-distribution'
-    if (-not $isAdmin) {
-        Stop-Install ("WSL is not installed. Open PowerShell as administrator (right-click Start, then " +
-            "'Terminal (Admin)' or 'Windows PowerShell (Admin)') and run:`n`n    $cmd`n`n" +
+    if (-not $PSCmdlet.ShouldProcess('Windows', $cmd)) {
+        Write-Host 'WhatIf: stopping here, because the next steps need WSL.'
+        exit 0
+    }
+    $rc = Invoke-WslAsAdmin 'Installing WSL' @('--install', '--no-distribution')
+    if ($rc -ne 0) {
+        Stop-Install ("Installing WSL did not finish (exit code $rc). Open PowerShell as administrator " +
+            "(right-click Start, then 'Terminal (Admin)' or 'Windows PowerShell (Admin)') and run:`n`n    $cmd`n`n" +
             "Restart Windows when it finishes, then run this script again (as yourself, not as administrator).")
     }
-    if ($PSCmdlet.ShouldProcess('Windows', $cmd)) {
-        & wsl.exe --install --no-distribution
-        Write-Host ''
+    Write-Host ''
+    if (Register-ResumeAfterRestart) {
+        Write-Host 'WSL was installed. Restart Windows now; after you log in, this installer continues by itself.' -ForegroundColor Yellow
+    } else {
         Write-Host 'WSL was installed. Restart Windows now, then run this script again (as yourself, not as administrator).' -ForegroundColor Yellow
-        exit 3010
     }
-    Write-Host 'WhatIf: stopping here, because the next steps need WSL.'
-    exit 0
+    exit 3010
+}
+# The WSL built into older Windows 10 has no "wsl --version" and no WSLg, so camera windows
+# (cv2.imshow) cannot open. "wsl --update" replaces it with the current WSL from Microsoft.
+$null = Invoke-Wsl --version
+if ($script:WslExit -ne 0) {
+    if ($PSCmdlet.ShouldProcess('Windows', 'wsl --update')) {
+        Write-Host 'This is the WSL built into Windows; updating it to the current WSL (needed for camera windows).'
+        $rc = Invoke-WslAsAdmin 'Updating WSL' @('--update')
+        $null = Invoke-Wsl --version
+        if ($rc -ne 0 -or $script:WslExit -ne 0) {
+            Write-Host 'WSL could not be updated. Everything else works, but camera windows may not open.' -ForegroundColor Yellow
+            Write-Host 'To fix that later, run  wsl --update  in PowerShell as administrator.' -ForegroundColor Yellow
+        }
+    }
 }
 Write-Host 'WSL is installed.'
 
@@ -137,7 +196,9 @@ if ($installed -notcontains $Distro) {
     Write-Host "$Distro is not installed. Ubuntu will ask you for a new user name and password:" -ForegroundColor Yellow
     Write-Host 'choose them (they are only for Ubuntu), then type  exit  to come back here.' -ForegroundColor Yellow
     if ($PSCmdlet.ShouldProcess('Windows', "wsl --install -d $Distro")) {
-        & wsl.exe --install -d $Distro
+        # A computer once set to WSL 1 would otherwise install Ubuntu on WSL 1.
+        $null = Invoke-Wsl --set-default-version 2
+        & $script:WslExe --install -d $Distro
         if ($LASTEXITCODE -ne 0) { Stop-Install "Installing $Distro failed (exit code $LASTEXITCODE)." }
     } else {
         Write-Host 'WhatIf: stopping here, because the next steps need the distribution.'
@@ -147,8 +208,20 @@ if ($installed -notcontains $Distro) {
 $version = Invoke-Wsl -l -v | Where-Object { $_ -match "^\*?\s*$([regex]::Escape($Distro))\s" } |
     ForEach-Object { ($_ -split '\s+')[-1] } | Select-Object -First 1
 if ($version -eq '1') {
-    Stop-Install ("$Distro runs on WSL 1; RACECAR Neo needs WSL 2. Close Ubuntu and run (your files are kept):`n`n" +
-        "    wsl --set-version $Distro 2`n`nthen run this script again.")
+    # Older course text said to switch to WSL 1. RACECAR Neo needs WSL 2: the simulator relay and
+    # camera windows (WSLg) exist only there. Converting keeps every file in Ubuntu.
+    if ($PSCmdlet.ShouldProcess($Distro, 'wsl --set-version 2')) {
+        Write-Host "$Distro runs on WSL 1; RACECAR Neo needs WSL 2. Converting it now: your files are kept," -ForegroundColor Yellow
+        Write-Host 'and this can take several minutes. Ubuntu windows that are open will close.' -ForegroundColor Yellow
+        $null = Invoke-Wsl --terminate $Distro
+        $null = Invoke-Wsl --set-default-version 2
+        & $script:WslExe --set-version $Distro 2
+        if ($LASTEXITCODE -ne 0) {
+            Stop-Install ("Converting $Distro to WSL 2 failed (exit code $LASTEXITCODE). WSL 2 needs virtualization " +
+                "(see step 1). When it is on, run in PowerShell:`n`n    wsl --set-version $Distro 2`n`nthen run this script again.")
+        }
+        $version = '2'
+    }
 }
 $user = (Invoke-Wsl -d $Distro --exec id -un | Select-Object -Last 1)
 if ($user -eq 'root') {
