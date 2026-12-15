@@ -105,3 +105,4 @@ Invoke-Case 'No WSL and the install fails: stops with the manual command' @{ sta
 Write-Host '----'
 if ($failed) { Write-Host "$failed case(s) failed"; exit 1 }
 Write-Host 'all install.ps1 cases passed'
+exit 0
