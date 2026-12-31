@@ -525,7 +525,9 @@ elif [ "$PLATFORM" == 'mac' ]; then
         for f in ~/.zprofile ~/.bash_profile; do
             grep -qxF "$BREW_LINE" "$f" 2>/dev/null || echo "$BREW_LINE" >> "$f"
         done
-        run_cmd brew install python3
+        # On Intel Macs Homebrew compiles python3's dependencies, which takes a long time.
+        # The python3 of the Xcode Command Line Tools is enough; racecar-venv has its own 3.9.
+        python3 --version >/dev/null 2>&1 || run_cmd brew install python3
     else
         log "Homebrew is not available; continuing without it (it is not needed for racecar-venv)."
     fi
