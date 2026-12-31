@@ -788,7 +788,7 @@ rc_print_curricula() {
     echo "  oneshot   - demo and utility scripts (demo.py, test_core.py, HSV tuner) for short workshops"
     echo "              and accelerated courses"
     echo "  outreach  - introductory course labs, prerequisite and high-level robotics material"
-    echo "              (racecar-neo-outreach-labs, updated Oct 2026; templates have no sys.path lines)"
+    echo "              (racecar-neo-outreach-labs, updated Dec 2026; templates find the library folder themselves)"
     echo "  prereq    - BWSI Autonomous RACECAR prerequisite course labs (racecar-neo-prereq-labs,"
     echo "              last updated Mar 2025; templates still have the sys.path lines)"
     echo "  mites     - labs for the MITES Saturday Outreach courses"
