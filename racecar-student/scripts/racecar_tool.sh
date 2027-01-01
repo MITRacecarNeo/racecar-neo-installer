@@ -116,6 +116,30 @@ _racecar_relay_stop() {
   fi
 }
 
+# Find the student folder on the car and set RACECAR_CAR_FOLDER to it: student_ws, or jupyter_ws
+# on a car with driver v0.9.4 or older. Asks the car every time: on their own Wi-Fi, all cars
+# have the same address. RACECAR_CAR_OLD_FOLDER is jupyter_ws on a car that has both as real folders.
+_racecar_car_folder() {
+  local name
+  name=$(ssh racecar@"$RACECAR_IP" 'for d in student_ws jupyter_ws; do if [ -d "/home/racecar/$d" ]; then [ "$d" = student_ws ] && [ -d /home/racecar/jupyter_ws ] && [ ! -L /home/racecar/jupyter_ws ] && d=both; echo "$d"; exit 0; fi; done; echo none' </dev/null | tail -n 1)
+  case "$name" in
+    student_ws|jupyter_ws) ;;
+    both)
+      name=student_ws
+      RACECAR_CAR_OLD_FOLDER=/home/racecar/jupyter_ws
+      ;;
+    none)
+      echo "Error: no student folder on the RACECAR (${RACECAR_IP})."
+      return 1
+      ;;
+    *)
+      echo "Error: could not connect to the RACECAR (${RACECAR_IP})."
+      return 1
+      ;;
+  esac
+  RACECAR_CAR_FOLDER="/home/racecar/$name"
+}
+
 racecar() {
   if [ "$RACECAR_CONFIG_LOADED" != "TRUE" ]; then
     echo "Error: unable to find your local .config file.  Please make sure that you setup the racecar tool correctly."
@@ -123,7 +147,13 @@ racecar() {
     return 1
   fi
 
-  local RACECAR_DESTINATION_PATH="/home/racecar/jupyter_ws/${RACECAR_TEAM}"
+  local RACECAR_CAR_FOLDER="" RACECAR_CAR_OLD_FOLDER="" RACECAR_DESTINATION_PATH=""
+  case "$1" in
+    connect|remove|setup|backup|sync)
+      _racecar_car_folder || return 1
+      RACECAR_DESTINATION_PATH="${RACECAR_CAR_FOLDER}/${RACECAR_TEAM}"
+      ;;
+  esac
 
   case "$1" in
     cd)
@@ -148,7 +178,7 @@ racecar() {
       read -r -p "Are you sure? [y/N] " confirm
       if [ "$confirm" = "y" ] || [ "$confirm" = "Y" ]; then
         echo "Removing your team directory from your RACECAR..."
-        ssh racecar@"$RACECAR_IP" "cd /home/racecar/jupyter_ws/ && rm -rf ${RACECAR_TEAM}"
+        ssh racecar@"$RACECAR_IP" "cd ${RACECAR_CAR_FOLDER}/ && rm -rf ${RACECAR_TEAM}"
       else
         echo "Cancelled."
       fi
@@ -156,7 +186,7 @@ racecar() {
 
     setup)
       echo "Creating your team directory (${RACECAR_DESTINATION_PATH}) on your RACECAR..."
-      ssh racecar@"$RACECAR_IP" mkdir -p "$RACECAR_DESTINATION_PATH"
+      ssh racecar@"$RACECAR_IP" "cd ${RACECAR_CAR_FOLDER}/ && mkdir -p ${RACECAR_TEAM}" || return 1
       racecar sync all
       ;;
 
@@ -304,7 +334,12 @@ racecar() {
 
       echo "Backup location: $RACECAR_ABSOLUTE_PATH/$backup_dir"
       echo "Downloading files now..."
-      rsync -avP racecar@"$RACECAR_IP":/home/racecar/jupyter_ws "$RACECAR_ABSOLUTE_PATH/$backup_dir"
+      # The slash copies what is in the folder, also when its name is a link on the car.
+      local folder
+      for folder in "$RACECAR_CAR_FOLDER" "$RACECAR_CAR_OLD_FOLDER"; do
+        [ -n "$folder" ] || continue
+        rsync -avP racecar@"$RACECAR_IP":"$folder"/ "$RACECAR_ABSOLUTE_PATH/$backup_dir/$(basename "$folder")"
+      done
 
       cd "$prev_dir" || return
       ;;
