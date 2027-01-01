@@ -117,13 +117,17 @@ _racecar_relay_stop() {
 }
 
 # Find the student folder on the car and set RACECAR_CAR_FOLDER to it: student_ws, or jupyter_ws
-# on a car with driver v0.9.4 or older. Asks each car once per terminal.
+# on a car with driver v0.9.4 or older. Asks the car every time: on their own Wi-Fi, all cars
+# have the same address. RACECAR_CAR_OLD_FOLDER is jupyter_ws on a car that has both as real folders.
 _racecar_car_folder() {
-  [ -n "$RACECAR_CAR_FOLDER" ] && [ "$RACECAR_CAR_FOUND" = "$RACECAR_IP" ] && return 0
   local name
-  name=$(ssh racecar@"$RACECAR_IP" 'for d in student_ws jupyter_ws; do [ -d "/home/racecar/$d" ] && echo "$d" && exit 0; done; echo none' </dev/null | tail -n 1)
+  name=$(ssh racecar@"$RACECAR_IP" 'for d in student_ws jupyter_ws; do if [ -d "/home/racecar/$d" ]; then [ "$d" = student_ws ] && [ -d /home/racecar/jupyter_ws ] && [ ! -L /home/racecar/jupyter_ws ] && d=both; echo "$d"; exit 0; fi; done; echo none' </dev/null | tail -n 1)
   case "$name" in
     student_ws|jupyter_ws) ;;
+    both)
+      name=student_ws
+      RACECAR_CAR_OLD_FOLDER=/home/racecar/jupyter_ws
+      ;;
     none)
       echo "Error: no student folder on the RACECAR (${RACECAR_IP})."
       return 1
@@ -134,7 +138,6 @@ _racecar_car_folder() {
       ;;
   esac
   RACECAR_CAR_FOLDER="/home/racecar/$name"
-  RACECAR_CAR_FOUND="$RACECAR_IP"
 }
 
 racecar() {
@@ -144,7 +147,7 @@ racecar() {
     return 1
   fi
 
-  local RACECAR_DESTINATION_PATH=""
+  local RACECAR_CAR_FOLDER="" RACECAR_CAR_OLD_FOLDER="" RACECAR_DESTINATION_PATH=""
   case "$1" in
     connect|remove|setup|backup|sync)
       _racecar_car_folder || return 1
@@ -183,7 +186,7 @@ racecar() {
 
     setup)
       echo "Creating your team directory (${RACECAR_DESTINATION_PATH}) on your RACECAR..."
-      ssh racecar@"$RACECAR_IP" mkdir -p "$RACECAR_DESTINATION_PATH"
+      ssh racecar@"$RACECAR_IP" "cd ${RACECAR_CAR_FOLDER}/ && mkdir -p ${RACECAR_TEAM}" || return 1
       racecar sync all
       ;;
 
@@ -332,7 +335,11 @@ racecar() {
       echo "Backup location: $RACECAR_ABSOLUTE_PATH/$backup_dir"
       echo "Downloading files now..."
       # The slash copies what is in the folder, also when its name is a link on the car.
-      rsync -avP racecar@"$RACECAR_IP":"$RACECAR_CAR_FOLDER"/ "$RACECAR_ABSOLUTE_PATH/$backup_dir/$(basename "$RACECAR_CAR_FOLDER")"
+      local folder
+      for folder in "$RACECAR_CAR_FOLDER" "$RACECAR_CAR_OLD_FOLDER"; do
+        [ -n "$folder" ] || continue
+        rsync -avP racecar@"$RACECAR_IP":"$folder"/ "$RACECAR_ABSOLUTE_PATH/$backup_dir/$(basename "$folder")"
+      done
 
       cd "$prev_dir" || return
       ;;

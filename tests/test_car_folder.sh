@@ -2,7 +2,7 @@
 # The racecar tool on a car whose student folder is student_ws, jupyter_ws, or a link to it.
 
 # A car in $SB/car: ssh runs the command here, with /home/racecar inside the sandbox.
-# While $SB/state/record exists, it only notes the command.
+# While $SB/state/record exists, it only notes the commands after the folder lookup.
 _car() { # student_ws|jupyter_ws|linked|none
     local real=$1
     [ "$1" = linked ] && real=student_ws
@@ -18,7 +18,7 @@ _car() { # student_ws|jupyter_ws|linked|none
 while [ "${1#-}" != "$1" ]; do [ "$1" = -l ] && shift; shift; done
 echo "$*" >> "$SB/state/ssh_calls"
 case "$1" in 10.0.0.5|racecar@10.0.0.5) shift ;; *) exit 255 ;; esac
-[ -f "$SB/state/record" ] && exit 0
+case "$1" in "for d in "*) ;; *) [ -f "$SB/state/record" ] && exit 0 ;; esac
 exec bash -c "$(printf '%s' "$*" | sed "s#/home/racecar#$SB/car#g")"
 EOF
     chmod +x "$SB/bin/ssh"
@@ -37,17 +37,34 @@ _backup_holds() { # folder name
     assert_contains "$d/$1/team1/labs/lab.py" old
 }
 
-test_car_backup_new_car() { _car linked; racecar backup; _backup_holds student_ws; }
+test_car_backup_new_car() {
+    _car linked
+    racecar backup
+    _backup_holds student_ws
+    assert_no_file "$(echo "$SB/mine/.backup"/*)/jupyter_ws"
+}
 
 test_car_backup_older_car() { _car jupyter_ws; racecar backup; _backup_holds jupyter_ws; }
 
+test_car_backup_with_two_real_folders() {
+    _car student_ws
+    mkdir -p "$SB/car/jupyter_ws"
+    echo older > "$SB/car/jupyter_ws/maze.py"
+    racecar backup
+    _backup_holds student_ws
+    assert_contains "$(echo "$SB/mine/.backup"/*)/jupyter_ws/maze.py" older
+}
+
 test_car_backup_after_the_car_was_updated() {
     _car jupyter_ws
-    _racecar_car_folder
+    racecar sync all
     mv "$SB/car/jupyter_ws" "$SB/car/student_ws"
     ln -s student_ws "$SB/car/jupyter_ws"
     racecar backup
-    _backup_holds jupyter_ws
+    local d
+    d=$(echo "$SB/mine/.backup"/*)
+    assert_contains "$d/student_ws/programs/wall.py" mine
+    assert_contains "$d/student_ws/team1/labs/lab.py" new
 }
 
 _sync_and_setup() { # folder name
@@ -63,15 +80,32 @@ test_car_sync_new_car() { _car student_ws; _sync_and_setup student_ws; assert_no
 
 test_car_sync_older_car() { _car jupyter_ws; _sync_and_setup jupyter_ws; assert_no_file "$SB/car/student_ws"; }
 
+# Every car on its own Wi-Fi has the same address.
+test_car_setup_after_a_change_of_car() {
+    _car student_ws
+    racecar sync all
+    mv "$SB/car" "$SB/first_car"
+    _car jupyter_ws
+    export RACECAR_TEAM=team2
+    racecar setup
+    assert_contains "$SB/car/jupyter_ws/team2/labs/lab.py" new
+    assert_no_file "$SB/car/student_ws"
+}
+
+test_car_setup_never_makes_the_student_folder() {
+    _car none
+    _racecar_car_folder() { RACECAR_CAR_FOLDER=/home/racecar/student_ws; }
+    if racecar setup; then fail "setup passed without a student folder"; fi
+    assert_no_file "$SB/car/student_ws"
+}
+
 test_car_remove_and_connect_use_the_folder_found() {
     local name
     for name in student_ws jupyter_ws; do
         export SB="$SB/$name"
         mkdir -p "$SB/bin" "$SB/state"
         PATH="$SB/bin:$PATH"
-        unset RACECAR_CAR_FOUND
         _car "$name"
-        _racecar_car_folder
         touch "$SB/state/record"
         echo y | racecar remove
         racecar connect
