@@ -94,7 +94,7 @@ test_car_setup_after_a_change_of_car() {
 
 test_car_setup_never_makes_the_student_folder() {
     _car none
-    _racecar_car_folder() { RACECAR_CAR_FOLDER=/home/racecar/student_ws; }
+    _racecar_car_folder() { export RACECAR_CAR_FOLDER=/home/racecar/student_ws; }
     if racecar setup; then fail "setup passed without a student folder"; fi
     assert_no_file "$SB/car/student_ws"
 }
